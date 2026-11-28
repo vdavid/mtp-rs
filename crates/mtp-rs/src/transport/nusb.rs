@@ -341,6 +341,7 @@ impl NusbTransport {
     const REFUSED_CANCEL_DRAIN_READ: usize = 64 * 1024;
 
     /// List all available MTP devices with location IDs.
+    #[cfg(any(test, feature = "unstable-raw"))]
     pub fn list_mtp_devices() -> Result<Vec<UsbDeviceInfo>, crate::PtpError> {
         Self::list_mtp_devices_with_known(&[])
     }

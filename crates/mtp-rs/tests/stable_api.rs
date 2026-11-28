@@ -4,7 +4,7 @@
 //! caller-built type that lost its way to be built. If a change here is needed to make this
 //! compile, it's a breaking change for consumers too.
 
-use mtp_rs::ptp::{self, PtpDevice, PtpError};
+use mtp_rs::ptp::{self, PtpDevice, PtpDeviceBuilder, PtpError};
 use mtp_rs::{
     Backend, ByteRange, CancelToken, DateTime, DeviceEvent, DownloadPacing, Error, FileUpload,
     HotplugEvent, ListingItem, MtpDevice, MtpDeviceInfo, MtpMatchReason, NewObjectInfo,
@@ -149,8 +149,25 @@ fn enumerate_then_open_needs_no_raw_types() {
     let devices = PtpDevice::list_devices().expect("enumerating works without a device");
     let _ = pick(&devices);
 
+    let known = [(0x1234, 0x5678)];
+    let known_devices =
+        PtpDevice::list_devices_with_known(&known).expect("enumerating with known VID/PIDs works");
+    let _ = pick(&known_devices);
+
     let _mtp_open = |location_id: u64| MtpDevice::builder().open_by_location(location_id);
     let _ptp_open = |location_id: u64| PtpDevice::open_by_location(location_id);
+    let _ptp_builder_open = |location_id: u64| {
+        PtpDevice::builder()
+            .known_devices(&known)
+            .timeout(std::time::Duration::from_secs(10))
+            .open_by_location(location_id)
+    };
+    let _ptp_builder_serial = |serial: &'static str| {
+        PtpDeviceBuilder::default()
+            .known_devices(&known)
+            .open_by_serial(serial)
+    };
+    let _ptp_builder_first = || PtpDevice::builder().known_devices(&known).open_first();
 }
 
 #[test]

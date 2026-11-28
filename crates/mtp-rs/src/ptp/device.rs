@@ -17,17 +17,57 @@ use std::time::Duration;
 ///
 /// Enumerate with [`list_devices`](Self::list_devices), then open what you picked with
 /// [`open_by_serial`](Self::open_by_serial) or [`open_by_location`](Self::open_by_location).
+/// For devices with non-standard USB descriptors, enumerate with
+/// [`list_devices_with_known`](Self::list_devices_with_known) and open through
+/// [`builder`](Self::builder) with the same VID/PID list.
 pub struct PtpDevice {
     transport: Arc<dyn Transport>,
 }
 
 impl PtpDevice {
+    /// Create a builder for configuring device discovery and connection options.
+    #[must_use]
+    pub fn builder() -> PtpDeviceBuilder {
+        PtpDeviceBuilder::new()
+    }
+
     /// List the USB devices this type can open, without opening them.
     ///
     /// Unlike [`MtpDevice::list_devices`](crate::mtp::MtpDevice::list_devices), this never
     /// includes virtual devices: they have no USB transport, so `PtpDevice` can't open them.
     pub fn list_devices() -> Result<Vec<MtpDeviceInfo>, Error> {
-        Ok(NusbTransport::list_mtp_devices()?
+        Self::list_devices_with_known(&[])
+    }
+
+    /// List the USB devices this type can open, including additional devices identified by
+    /// the given VID/PID pairs.
+    ///
+    /// Matching devices are included even when default USB discovery would not match them.
+    /// Pair this with [`PtpDeviceBuilder::known_devices`] using the same list to open what
+    /// you enumerated.
+    ///
+    /// Like [`list_devices`](Self::list_devices), this never includes virtual devices.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use mtp_rs::ptp::PtpDevice;
+    ///
+    /// # async fn example() -> Result<(), mtp_rs::ptp::PtpError> {
+    /// let known = [(0x1234, 0x5678)]; // custom VID/PID
+    /// let devices = PtpDevice::list_devices_with_known(&known)?;
+    /// if let Some(dev) = devices.first() {
+    ///     let ptp = PtpDevice::builder()
+    ///         .known_devices(&known)
+    ///         .open_by_location(dev.location_id)
+    ///         .await?;
+    ///     let _info = ptp.get_device_info().await?;
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn list_devices_with_known(known: &[(u16, u16)]) -> Result<Vec<MtpDeviceInfo>, Error> {
+        Ok(NusbTransport::list_mtp_devices_with_known(known)?
             .into_iter()
             .map(MtpDeviceInfo::from_usb)
             .collect())
@@ -35,7 +75,7 @@ impl PtpDevice {
 
     /// Open a PTP device at a specific USB location (port).
     pub async fn open_by_location(location_id: u64) -> Result<Self, Error> {
-        Self::open_by_location_with_timeout(location_id, NusbTransport::DEFAULT_TIMEOUT).await
+        Self::builder().open_by_location(location_id).await
     }
 
     /// Open by location with custom timeout.
@@ -43,17 +83,15 @@ impl PtpDevice {
         location_id: u64,
         timeout: Duration,
     ) -> Result<Self, Error> {
-        let devices = NusbTransport::list_mtp_devices()?;
-        let device_info = devices
-            .into_iter()
-            .find(|d| d.location_id == location_id)
-            .ok_or(Error::NoDevice)?;
-        Self::open_device(device_info, timeout).await
+        Self::builder()
+            .timeout(timeout)
+            .open_by_location(location_id)
+            .await
     }
 
     /// Open a PTP device by its serial number.
     pub async fn open_by_serial(serial: &str) -> Result<Self, Error> {
-        Self::open_by_serial_with_timeout(serial, NusbTransport::DEFAULT_TIMEOUT).await
+        Self::builder().open_by_serial(serial).await
     }
 
     /// Open by serial with custom timeout.
@@ -61,24 +99,20 @@ impl PtpDevice {
         serial: &str,
         timeout: Duration,
     ) -> Result<Self, Error> {
-        let devices = NusbTransport::list_mtp_devices()?;
-        let device_info = devices
-            .into_iter()
-            .find(|d| d.serial_number.as_deref() == Some(serial))
-            .ok_or(Error::NoDevice)?;
-        Self::open_device(device_info, timeout).await
+        Self::builder()
+            .timeout(timeout)
+            .open_by_serial(serial)
+            .await
     }
 
     /// Open the first available PTP device.
     pub async fn open_first() -> Result<Self, Error> {
-        Self::open_first_with_timeout(NusbTransport::DEFAULT_TIMEOUT).await
+        Self::builder().open_first().await
     }
 
     /// Open the first available device with custom timeout.
     pub async fn open_first_with_timeout(timeout: Duration) -> Result<Self, Error> {
-        let devices = NusbTransport::list_mtp_devices()?;
-        let device_info = devices.into_iter().next().ok_or(Error::NoDevice)?;
-        Self::open_device(device_info, timeout).await
+        Self::builder().timeout(timeout).open_first().await
     }
 
     async fn open_device(
@@ -201,11 +235,121 @@ impl PtpDevice {
     }
 }
 
+/// Builder for configuring and opening a [`PtpDevice`].
+///
+/// Mirrors [`MtpDeviceBuilder`](crate::mtp::MtpDeviceBuilder) for the USB-only PTP layer:
+/// set a custom transfer timeout or extra VID/PID pairs to extend default USB discovery,
+/// then open by first device, location, or serial.
+#[derive(Debug, Clone)]
+pub struct PtpDeviceBuilder {
+    timeout: Duration,
+    known_devices: Vec<(u16, u16)>,
+}
+
+impl PtpDeviceBuilder {
+    /// Create a builder with default settings.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            timeout: NusbTransport::DEFAULT_TIMEOUT,
+            known_devices: Vec::new(),
+        }
+    }
+
+    /// Set bulk transfer timeout (default: 30 seconds).
+    #[must_use]
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// Include additional devices identified by VID/PID pairs in the open-time device scan.
+    ///
+    /// Extends default USB discovery so `open_first` / `open_by_serial` / `open_by_location`
+    /// also accept matching devices with non-standard descriptors. Calling this again replaces
+    /// any previously set list. Pair with [`PtpDevice::list_devices_with_known`] using the
+    /// same list.
+    #[must_use]
+    pub fn known_devices(mut self, known: &[(u16, u16)]) -> Self {
+        self.known_devices = known.to_vec();
+        self
+    }
+
+    /// Open the first available PTP device.
+    pub async fn open_first(self) -> Result<PtpDevice, Error> {
+        let devices = NusbTransport::list_mtp_devices_with_known(&self.known_devices)?;
+        let device_info = devices.into_iter().next().ok_or(Error::NoDevice)?;
+        PtpDevice::open_device(device_info, self.timeout).await
+    }
+
+    /// Open a PTP device at a specific USB location (port).
+    pub async fn open_by_location(self, location_id: u64) -> Result<PtpDevice, Error> {
+        let devices = NusbTransport::list_mtp_devices_with_known(&self.known_devices)?;
+        let device_info = devices
+            .into_iter()
+            .find(|d| d.location_id == location_id)
+            .ok_or(Error::NoDevice)?;
+        PtpDevice::open_device(device_info, self.timeout).await
+    }
+
+    /// Open a PTP device by its serial number.
+    pub async fn open_by_serial(self, serial: &str) -> Result<PtpDevice, Error> {
+        let devices = NusbTransport::list_mtp_devices_with_known(&self.known_devices)?;
+        let device_info = devices
+            .into_iter()
+            .find(|d| d.serial_number.as_deref() == Some(serial))
+            .ok_or(Error::NoDevice)?;
+        PtpDevice::open_device(device_info, self.timeout).await
+    }
+}
+
+impl Default for PtpDeviceBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ptp::pack::{pack_u16, pack_u16_array, pack_u32};
     use crate::transport::mock::MockTransport;
+
+    #[test]
+    fn builder_defaults_and_options() {
+        let default = PtpDeviceBuilder::default();
+        assert_eq!(default.timeout, NusbTransport::DEFAULT_TIMEOUT);
+        assert!(default.known_devices.is_empty());
+
+        let custom = PtpDevice::builder()
+            .timeout(Duration::from_secs(45))
+            .known_devices(&[(0x1234, 0x5678), (0xABCD, 0xEF01)]);
+        assert_eq!(custom.timeout, Duration::from_secs(45));
+        assert_eq!(
+            custom.known_devices,
+            vec![(0x1234, 0x5678), (0xABCD, 0xEF01)]
+        );
+
+        let replaced = custom.known_devices(&[(0x9999, 0x0001)]);
+        assert_eq!(replaced.known_devices, vec![(0x9999, 0x0001)]);
+    }
+
+    #[tokio::test]
+    async fn builder_open_absent_device_reports_no_device() {
+        let err = PtpDevice::builder()
+            .open_by_serial("no-such-device-serial")
+            .await
+            .err()
+            .expect("no USB device has that serial");
+        assert!(matches!(err, Error::NoDevice), "got {err:?}");
+
+        let err = PtpDevice::builder()
+            .open_by_location(u64::MAX)
+            .await
+            .err()
+            .expect("no USB device has that location");
+        assert!(matches!(err, Error::NoDevice), "got {err:?}");
+    }
 
     #[tokio::test]
     #[ignore] // Requires real device
