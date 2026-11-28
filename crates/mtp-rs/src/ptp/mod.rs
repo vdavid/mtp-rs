@@ -19,7 +19,7 @@
 //! - `codes`: Operation, response, event, and format code enums
 //! - `types`: DeviceInfo, StorageInfo, ObjectInfo structures
 //! - `session`: PTP session management ([`PtpSession`])
-//! - `device`: [`PtpDevice`], the way in: enumerate, open, start a session
+//! - `device`: [`PtpDevice`] and [`PtpDeviceBuilder`], the way in: enumerate, open, start a session
 //! - `pack`, `container`: the wire format, private. A session speaks in the types above, so the
 //!   encoding stays free to change. Only what a signature hands you is public: [`ResponseContainer`]
 //!   and [`EventContainer`] as plain readable values, and [`PropertyValue::to_bytes`] /
@@ -61,7 +61,7 @@ pub use codes::{
 };
 pub(crate) use container::{container_type, CommandContainer, ContainerType, DataContainer};
 pub use container::{EventContainer, ResponseContainer};
-pub use device::PtpDevice;
+pub use device::{PtpDevice, PtpDeviceBuilder};
 // Which of these get used depends on `cfg(test)` and the `virtual-device` feature.
 #[allow(unused_imports)]
 pub(crate) use pack::{

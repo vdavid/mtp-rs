@@ -31,7 +31,7 @@ async fn open_camera() -> Result<PtpSession, Error> {
 }
 ```
 
-`PtpDevice::open_first()` and `open_by_serial()` skip the listing. Each open also has a `_with_timeout` form.
+`PtpDevice::open_first()` and `open_by_serial()` skip the listing. Each open also has a `_with_timeout` form, and `PtpDevice::list_devices_with_known()` / `PtpDevice::builder()` let you combine a timeout with caller-supplied `(vid, pid)` pairs for devices with non-standard USB descriptors.
 
 The examples below assume these imports:
 

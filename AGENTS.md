@@ -78,7 +78,7 @@ don't add a `From<nusb::Error>`, since a public trait impl would put `nusb` back
 longer name with `Error::NameTooLong` before any backend sees it; never truncate on the host side.
 The virtual device truncates like AOSP instead. Why and how: `docs/protocol.md` § Strings.
 
-**Entry points:** `MtpDevice::open_first()`, `PtpDevice::open_first()`, `MtpDevice::list_devices()` and `PtpDevice::list_devices()` (enumerate, then open by serial or location; the PTP one is USB-only), `watch_devices()` (hotplug stream), `MtpDevice::reset_by_serial()` (session-less transport reset),
+**Entry points:** `MtpDevice::open_first()`, `PtpDevice::open_first()`, `MtpDevice::list_devices()` and `PtpDevice::list_devices()` / `PtpDevice::list_devices_with_known()` (enumerate, then open by serial or location; the PTP ones are USB-only), `PtpDevice::builder()` (`PtpDeviceBuilder` for timeout and `known_devices`), `watch_devices()` (hotplug stream), `MtpDevice::reset_by_serial()` (session-less transport reset),
 `MtpDeviceBuilder::open_virtual()` (feature-gated), `MtpDeviceBuilder::reuse_existing_session(id)`
 (USB-only opt-in for a stable session that survives across host processes)
 
