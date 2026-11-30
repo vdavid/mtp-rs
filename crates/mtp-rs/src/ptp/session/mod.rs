@@ -1871,7 +1871,7 @@ mod tests {
     #[tokio::test]
     async fn test_execute_with_send_stream_split_header_data() {
         // With split mode enabled, the header is sent first as its own bulk
-        // transfer and then each non-empty chunk is sent as its own transfer.
+        // transfer and the payload follows through `send_bulk_streaming`.
         use bytes::Bytes;
         use futures::stream;
 
@@ -1898,9 +1898,9 @@ mod tests {
             .await
             .unwrap();
 
-        // OpenSession (1) + command (1) + header (1) + chunk1 (1) + chunk2 (1) = 5.
+        // OpenSession (1) + command (1) + header (1) + streamed payload (1) = 4.
         let sends = mock.get_sends();
-        assert_eq!(sends.len(), 5);
+        assert_eq!(sends.len(), 4);
 
         // Third send is the bare 12-byte header reporting the full container length.
         let header = &sends[2];
@@ -1910,15 +1910,14 @@ mod tests {
             HEADER_SIZE + total_size as usize
         );
 
-        // Fourth and fifth sends are the raw chunks, no extra framing.
-        assert_eq!(sends[3], &[0xAA, 0xBB]);
-        assert_eq!(sends[4], &[0xCC, 0xDD]);
+        // Fourth send is the combined raw payload from send_bulk_streaming, no extra framing.
+        assert_eq!(sends[3], &[0xAA, 0xBB, 0xCC, 0xDD]);
     }
 
     #[tokio::test]
     async fn test_execute_with_send_stream_split_skips_empty_chunks() {
-        // Empty chunks in split mode must not be sent as zero-length bulk
-        // transfers (which some devices treat as end-of-transfer markers).
+        // Empty chunks in split mode must not produce spurious zero-length bulk
+        // transfers (which devices treat as end-of-transfer markers).
         use bytes::Bytes;
         use futures::stream;
 
@@ -1931,7 +1930,7 @@ mod tests {
 
         let chunks: Vec<Result<Bytes, std::io::Error>> = vec![
             Ok(Bytes::from_static(&[0xAA])),
-            Ok(Bytes::new()), // empty, should be skipped
+            Ok(Bytes::new()), // empty, should be ignored
             Ok(Bytes::from_static(&[0xBB])),
         ];
         let total_size = 2u64;
@@ -1946,13 +1945,52 @@ mod tests {
             .await
             .unwrap();
 
-        // OpenSession + command + header + chunk1 + chunk3 = 5 (the empty
-        // chunk in the middle must not produce a send).
+        // OpenSession + command + header + continuous payload = 4.
         let sends = mock.get_sends();
-        assert_eq!(sends.len(), 5);
+        assert_eq!(sends.len(), 4);
         assert_eq!(sends[2].len(), HEADER_SIZE);
-        assert_eq!(sends[3], &[0xAA]);
-        assert_eq!(sends[4], &[0xBB]);
+        assert_eq!(sends[3], &[0xAA, 0xBB]);
+    }
+
+    #[tokio::test]
+    async fn test_execute_with_send_stream_split_empty_stream() {
+        use bytes::Bytes;
+        use futures::stream;
+
+        // With the default `Transport::send_bulk_streaming` implementation (`MockTransport`),
+        // an empty stream sends only the 12-byte header and skips `send_bulk(&[])`.
+        let (transport, mock) = mock_transport();
+        mock.queue_response(ok_response(0)); // OpenSession
+        mock.queue_response(ok_response(1)); // 0-byte split send
+
+        let session = PtpSession::open(transport, 1).await.unwrap();
+        session.set_split_header_data(true);
+
+        session
+            .execute_with_send_stream(OperationCode::SendObject, &[], 0, stream::empty())
+            .await
+            .unwrap();
+
+        // OpenSession + SendObject cmd + 12-byte header = 3 (no empty payload send).
+        let sends = mock.get_sends();
+        assert_eq!(sends.len(), 3);
+        assert_eq!(sends[2].len(), HEADER_SIZE);
+        assert_eq!(unpack_u32(&sends[2][0..4]).unwrap(), HEADER_SIZE as u32);
+
+        // A `total_size == 0` stream that yields a cancellation/source error must still fail
+        // rather than silently succeeding after the header.
+        let err_stream: Vec<Result<Bytes, std::io::Error>> = vec![Err(std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            "cancelled",
+        ))];
+        let err = session
+            .execute_with_send_stream(OperationCode::SendObject, &[], 0, stream::iter(err_stream))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, Error::Io(ref io_err) if io_err.kind() == std::io::ErrorKind::Interrupted),
+            "expected Io(Interrupted), got {err:?}"
+        );
     }
 
     #[tokio::test]

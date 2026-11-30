@@ -197,7 +197,7 @@ impl PtpSession {
         operation: OperationCode,
         params: &[u32],
         total_size: u64,
-        mut data: S,
+        data: S,
         cancel: Option<&CancelToken>,
     ) -> Result<ResponseContainer, Error>
     where
@@ -233,18 +233,13 @@ impl PtpSession {
         header.extend_from_slice(&pack_u32(tx_id));
 
         let sent = if self.split_header_data.load(Ordering::Relaxed) {
-            // Split mode: send the header as its own bulk transfer, then send
-            // each streamed chunk as its own bulk transfer. Required by some
-            // devices that don't handle a combined header+data bulk transfer.
+            // Split mode: send the 12-byte header on its own, then stream the
+            // payload through `send_bulk_streaming` so writes stay aligned to
+            // wMaxPacketSize and end with a ZLP on exact packet multiples. An
+            // empty stream sends nothing after the header.
             async {
                 self.transport.send_bulk(&header).await?;
-                while let Some(chunk_result) = data.next().await {
-                    let chunk = chunk_result.map_err(Error::Io)?;
-                    if !chunk.is_empty() {
-                        self.transport.send_bulk(&chunk).await?;
-                    }
-                }
-                Ok(())
+                self.transport.send_bulk_streaming(Box::pin(data)).await
             }
             .await
         } else {

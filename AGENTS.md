@@ -939,11 +939,13 @@ file in RAM. Key implementation notes:
   timeout or `select` couldn't stop an upload mid-transfer. Because the wait
   is async, a dropped upload can leave one transfer in flight; `settle_out`
   collects it before the next send, so nothing queues behind it unseen.
-- A ZLP must be sent after the final transfer if its size is a multiple
-  of `max_packet_size`. Without this, Android devices hang waiting for
-  more data (validated on Pixel 9 Pro XL).
-- Mock and virtual transports use the default implementation which
-  buffers everything and calls `send_bulk()`.
+- A ZLP must be sent after any non-empty bulk OUT transfer whose size is a
+  multiple of `max_packet_size` (`send_bulk` and `send_bulk_streaming`,
+  including `split_header_data` streams). Without this, devices hang waiting
+  for more data (Pixel 9 Pro XL; Pixel 6a on a 512 B `SendObjectInfo`).
+- Mock and virtual transports use the default `send_bulk_streaming`
+  implementation, which buffers chunks and calls `send_bulk()` only when
+  non-empty.
 - See `NusbTransport::send_bulk_streaming()` for the full implementation.
 
 ### Partial-handle contract on upload failure
