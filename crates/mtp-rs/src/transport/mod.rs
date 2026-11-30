@@ -30,17 +30,22 @@ pub type BulkStream<'a> = Pin<Box<dyn Stream<Item = Result<Bytes, std::io::Error
 /// Abstracts USB communication to enable testing with mock transport.
 #[async_trait]
 pub trait Transport: Send + Sync {
-    /// Send data on the bulk OUT endpoint.
+    /// Send one complete bulk OUT transfer.
+    ///
+    /// USB transports terminate a non-empty transfer whose length is an exact
+    /// multiple of `wMaxPacketSize` with a trailing zero-length packet (ZLP).
+    /// Passing an empty slice sends a single ZLP (used by [`end_send_phase`](Self::end_send_phase)).
     async fn send_bulk(&self, data: &[u8]) -> Result<(), crate::PtpError>;
 
     /// Send data as a continuous bulk transfer from a stream of chunks.
     ///
     /// All chunks are sent as one logical USB transfer, properly terminated
-    /// with a short packet or ZLP. This avoids buffering the entire payload
-    /// in memory.
+    /// with a short packet or ZLP. An empty stream sends nothing. This avoids
+    /// buffering the entire payload in memory.
     ///
-    /// The default implementation collects all chunks and calls `send_bulk`.
-    /// USB transports should override this to use native streaming writes.
+    /// The default implementation collects all chunks and calls `send_bulk`
+    /// when non-empty. USB transports should override this to use native
+    /// streaming writes.
     async fn send_bulk_streaming(&self, chunks: BulkStream<'_>) -> Result<(), crate::PtpError> {
         use futures::StreamExt;
         let mut buffer = Vec::new();
@@ -49,7 +54,10 @@ pub trait Transport: Send + Sync {
             let chunk = chunk_result.map_err(crate::PtpError::Io)?;
             buffer.extend_from_slice(&chunk);
         }
-        self.send_bulk(&buffer).await
+        if !buffer.is_empty() {
+            self.send_bulk(&buffer).await?;
+        }
+        Ok(())
     }
 
     /// Receive data from the bulk IN endpoint.
