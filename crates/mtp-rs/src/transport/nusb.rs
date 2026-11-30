@@ -4,6 +4,8 @@ use super::{BulkStream, Transport};
 use async_trait::async_trait;
 use futures::lock::Mutex;
 use futures_timer::Delay;
+#[cfg(any(test, target_os = "macos"))]
+use nusb::descriptors::ConfigurationDescriptor;
 use nusb::descriptors::{InterfaceDescriptor, TransferType};
 use nusb::transfer::{
     Buffer, Bulk, ControlOut, ControlType, Direction, In, Interrupt, Out, Recipient, TransferError,
@@ -44,6 +46,9 @@ const MTP_CLASS_VENDOR: u8 = 0xFF;
 const MTP_SUBCLASS: u8 = 0x01;
 /// MTP protocol code (PTP).
 const MTP_PROTOCOL: u8 = 0x01;
+/// Standard USB GET_CONFIGURATION request bRequest code.
+#[cfg(target_os = "macos")]
+const USB_REQ_GET_CONFIGURATION: u8 = 0x08;
 
 // USB Still Image Class (SIC) class-specific request constants.
 /// SIC Cancel Request bRequest code.
@@ -493,11 +498,102 @@ impl NusbTransport {
     /// auto-configure end up with no `IOUSBHostInterface` services published,
     /// even when the device's configuration descriptor reports otherwise.
     /// The resulting `claim_interface` error is `NotFound` (there's nothing
-    /// for nusb to claim), and the fix is to issue `SetConfiguration(1)`,
-    /// which makes IOKit publish the interface objects.
+    /// for nusb to claim), and the fix is to issue `SetConfiguration` for the
+    /// selected configuration, which makes IOKit publish the interface objects.
     #[cfg(target_os = "macos")]
     fn is_interface_unpublished(e: &nusb::Error) -> bool {
         matches!(e.kind(), nusb::ErrorKind::NotFound)
+    }
+
+    /// Pick the first non-zero cached configuration whose alt-0 interface has
+    /// the MTP endpoint layout (bulk IN + bulk OUT + interrupt IN).
+    #[cfg(any(test, target_os = "macos"))]
+    fn select_mtp_configuration<'a>(
+        configs: impl IntoIterator<Item = ConfigurationDescriptor<'a>>,
+    ) -> Option<ConfigurationDescriptor<'a>> {
+        configs.into_iter().find(|config| {
+            config.configuration_value() != 0
+                && config.interfaces().any(|iface| {
+                    iface
+                        .alt_settings()
+                        .find(|alt| alt.alternate_setting() == 0)
+                        .is_some_and(|alt| Self::has_mtp_endpoint_layout(&alt))
+                })
+        })
+    }
+
+    /// Resolve the configuration descriptor for `open_with_timeout` on macOS,
+    /// returning `(config, needs_set_configuration)`.
+    ///
+    /// Driverless vendor-class devices (`bDeviceClass = 0xFF`) can attach in the
+    /// unconfigured Address state (`bConfigurationValue == 0`), where
+    /// `active_configuration()` fails before #4's claim fallback runs. Because
+    /// `nusb` also errors when an active descriptor failed to cache, query
+    /// `GET_CONFIGURATION` for `[0]` before falling back to cached descriptors;
+    /// `SetConfiguration` is deferred until after endpoint validation.
+    #[cfg(target_os = "macos")]
+    async fn macos_configuration_for_open<'a>(
+        device: &'a nusb::Device,
+    ) -> Result<(ConfigurationDescriptor<'a>, bool), crate::PtpError> {
+        let err = match device.active_configuration() {
+            Ok(config) => return Ok((config, false)),
+            Err(e) => e,
+        };
+        let is_unconfigured = matches!(
+            device
+                .control_in(
+                    nusb::transfer::ControlIn {
+                        control_type: ControlType::Standard,
+                        recipient: Recipient::Device,
+                        request: USB_REQ_GET_CONFIGURATION,
+                        value: 0,
+                        index: 0,
+                        length: 1,
+                    },
+                    Duration::from_secs(1),
+                )
+                .await
+                .as_deref(),
+            Ok([0])
+        );
+        if is_unconfigured {
+            if let Some(config) = Self::select_mtp_configuration(device.configurations()) {
+                return Ok((config, true));
+            }
+        }
+        Err(crate::PtpError::invalid_data(format!(
+            "Failed to get configuration: {}",
+            err
+        )))
+    }
+
+    /// Claim `interface_number` on macOS, setting `configuration_value` first
+    /// when the device is unconfigured (so `nusb`'s cached active configuration
+    /// updates before endpoints open) or retrying on `NotFound` when an
+    /// already-configured device has unpublished interfaces (#4).
+    #[cfg(target_os = "macos")]
+    fn macos_claim_interface(
+        device: &nusb::Device,
+        interface_number: u8,
+        configuration_value: u8,
+        needs_set_configuration: bool,
+    ) -> Result<nusb::Interface, crate::PtpError> {
+        if needs_set_configuration {
+            blocking(device.set_configuration(configuration_value))
+                .map_err(crate::PtpError::from_nusb)?;
+            return blocking(device.claim_interface(interface_number))
+                .map_err(crate::PtpError::from_nusb);
+        }
+        match blocking(device.claim_interface(interface_number)) {
+            Ok(iface) => Ok(iface),
+            Err(e) if Self::is_interface_unpublished(&e) => {
+                blocking(device.set_configuration(configuration_value))
+                    .map_err(crate::PtpError::from_nusb)?;
+                blocking(device.claim_interface(interface_number))
+                    .map_err(crate::PtpError::from_nusb)
+            }
+            Err(e) => Err(crate::PtpError::from_nusb(e)),
+        }
     }
 
     /// Open a specific device and claim the MTP interface.
@@ -519,9 +615,12 @@ impl NusbTransport {
         timeout: Duration,
     ) -> Result<Self, crate::PtpError> {
         // Find the MTP interface
+        #[cfg(not(target_os = "macos"))]
         let config = device.active_configuration().map_err(|e| {
             crate::PtpError::invalid_data(format!("Failed to get configuration: {}", e))
         })?;
+        #[cfg(target_os = "macos")]
+        let (config, needs_set_configuration) = Self::macos_configuration_for_open(&device).await?;
 
         let mut mtp_interface_number = None;
         let mut bulk_in_addr = None;
@@ -580,20 +679,16 @@ impl NusbTransport {
             .ok_or_else(|| crate::PtpError::invalid_data("No interrupt IN endpoint found"))?;
 
         // Claim the interface
-        //
-        // macOS: IOKit doesn't publish interface services for vendor-class /
-        // class-0 devices with no matching driver. Force-set configuration 1
-        // so IOKit publishes them, then retry.
-        let interface = match blocking(device.claim_interface(interface_number)) {
-            Ok(iface) => iface,
-            #[cfg(target_os = "macos")]
-            Err(e) if Self::is_interface_unpublished(&e) => {
-                blocking(device.set_configuration(1)).map_err(crate::PtpError::from_nusb)?;
-                blocking(device.claim_interface(interface_number))
-                    .map_err(crate::PtpError::from_nusb)?
-            }
-            Err(e) => return Err(crate::PtpError::from_nusb(e)),
-        };
+        #[cfg(not(target_os = "macos"))]
+        let interface = blocking(device.claim_interface(interface_number))
+            .map_err(crate::PtpError::from_nusb)?;
+        #[cfg(target_os = "macos")]
+        let interface = Self::macos_claim_interface(
+            &device,
+            interface_number,
+            config.configuration_value(),
+            needs_set_configuration,
+        )?;
 
         // Open endpoints
         let bulk_in = interface
@@ -1670,5 +1765,52 @@ mod tests {
 
         // Vendor-specific with non-standard subclass/protocol (e.g. Kindle ff/ff/00)
         assert!(!NusbTransport::is_mtp_class(0xFF, 0xFF, 0x00));
+    }
+
+    type AltEndpoints<'a> = (u8, &'a [(u8, u8)]);
+
+    /// Build a minimal configuration descriptor with one `00/00/00` interface.
+    fn config_desc(config_value: u8, alts: &[AltEndpoints<'_>]) -> Vec<u8> {
+        let mut body = Vec::new();
+        for &(alt, endpoints) in alts {
+            body.extend_from_slice(&[9, 4, 0, alt, endpoints.len() as u8, 0, 0, 0, 0]);
+            for &(addr, attrs) in endpoints {
+                let (mps, interval) = if (attrs & 0x03) == 0x03 {
+                    (64u16, 16)
+                } else {
+                    (512, 0)
+                };
+                let [lo, hi] = mps.to_le_bytes();
+                body.extend_from_slice(&[7, 5, addr, attrs, lo, hi, interval]);
+            }
+        }
+        let [lo, hi] = ((9 + body.len()) as u16).to_le_bytes();
+        [&[9, 2, lo, hi, 1, config_value, 0, 0x80, 250][..], &body].concat()
+    }
+
+    #[test]
+    fn select_mtp_configuration_picks_first_nonzero_mtp_config() {
+        let full = [(0x81, 0x02), (0x02, 0x02), (0x83, 0x03)];
+        let missing_int = [(0x81, 0x02), (0x02, 0x02)];
+
+        let zero = config_desc(0, &[(0, &full)]);
+        let incomplete = config_desc(1, &[(0, &missing_int)]);
+        // Alt 1 listed before empty alt 0: SetConfiguration activates alt 0, so skip.
+        let alt1_only = config_desc(2, &[(1, &full), (0, &[])]);
+        let valid_a = config_desc(3, &[(0, &full)]);
+        let valid_b = config_desc(4, &[(0, &full)]);
+
+        fn parse(b: &[u8]) -> ConfigurationDescriptor<'_> {
+            ConfigurationDescriptor::new(b).unwrap()
+        }
+        assert!(NusbTransport::select_mtp_configuration(
+            [&zero[..], &incomplete, &alt1_only].map(parse)
+        )
+        .is_none());
+        let picked = NusbTransport::select_mtp_configuration(
+            [&zero[..], &incomplete, &alt1_only, &valid_a, &valid_b].map(parse),
+        )
+        .unwrap();
+        assert_eq!(picked.configuration_value(), 3);
     }
 }
