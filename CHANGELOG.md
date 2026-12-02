@@ -14,6 +14,18 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-02
+
+Library `0.40.0` and CLI `0.12.1`. An upload to a device that takes every byte and then never answers now fails with its own error, so an app can stop there instead of sending the whole file again. New API only, no breaking change (`just semver` clean), but as a 0.x minor it needs a `0.40` requirement.
+
+### Added
+
+- **[lib] `Error::NoAnswerAfterData` (and `PtpError::NoAnswerAfterData`): the device took all of an upload's data but didn't answer within the deadline** (the timeout plus a second per 4 MiB, from 0.39.0). Until now that came back as `Error::Timeout`, which is `is_retryable`, so an app that retries timeouts sent a multi-GB file again from the start, up to three times in Cmdr's case, to a device that was stuck storing it. The new error isn't retryable. Whether the device kept the file is unknown, so `UploadError::partial` still carries its handle. If you match on `Error::Timeout` to catch a stuck upload, match this too.
+
+### Fixed
+
+- **[cli]** `put` says "the device took all the data but didn't confirm it stored it" for the case above, where it used to say "timed out".
+
 ## [0.39.0] - 2026-12-02
 
 Library `0.39.0` and CLI `0.12.0`. Uploads to Android phones can go out in windows, so the phone stays usable during a big upload, and dates survive where they can. An upload can no longer be broken by another call slipping in, Windows uploads keep their dates, and a big upload to a device that's slow to store it (a GPS unit) no longer fails after its last byte. The CLI's `get` and `put` keep dates and `ls` shows them. New API only, no breaking change (`just semver` clean), but as a 0.x minor it needs a `0.39` requirement.
