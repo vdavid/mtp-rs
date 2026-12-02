@@ -694,6 +694,13 @@ contribution) cuts a container longer than the read into `max_size` pieces at th
 - Rebase-merged with authorship kept; ships in the next release. Follow-up docs (AGENTS.md § Paced downloads no longer
   claims a window is always one chunk) landed separately.
 
+### #81: `known_devices` for `ptp::PtpDevice` (merged 2026-12-02)
+
+PR #81 by [@kelchm](https://github.com/kelchm): `PtpDevice` hardcoded the default USB scan, so a `ptp::` consumer with a vendor-class device (non-standard descriptors) could only open it through `unstable-raw`, a stable-core gap by AGENTS.md's own rule. Added `PtpDevice::list_devices_with_known` and `PtpDeviceBuilder` (`timeout`, `known_devices`, `open_first`/`open_by_location`/`open_by_serial`), mirroring `MtpDeviceBuilder` one for one; the old opens delegate to the builder.
+
+- **Evidence**: a vendor-class device that `list_devices()` misses was found and opened through the builder on Linux and macOS with default features only; on Windows it matched and the open failed as expected (WPD-bound, not WinUSB). Pixel 6a `test_ptp_device` passed.
+- **Review**: additive (`just semver` clean), so it shipped in a minor (0.41.0) after #80 went out alone as 0.40.1. Its changelog line had landed under the released 0.39.0 (branched before it); moved in the follow-up. We then deprecated `PtpDevice::open_*_with_timeout` in favor of the builder, for removal at 1.0. Rebase-merged with authorship kept.
+
 ### #80: Buffered receives fail on a trailing zero-length packet (merged 2026-12-02)
 
 PR #80 by [@kelchm](https://github.com/kelchm): `execute_with_receive` and session-less `GetDeviceInfo` failed with `Empty response` when a data container's last read exactly filled the 64 KiB buffer, because the ZLP that ends the phase then arrives as its own empty read. Extracted a shared `ContainerReader` that skips one such read and keeps every other empty read an error (AGENTS.md § Receiving data containers).
@@ -752,7 +759,7 @@ Cross-cutting summary of every quirk currently handled or known. Sorted by devic
 - [@num13ru](https://github.com/num13ru): Kindle Paperwhite owner. Reported and/or shipped fixes across #2, #8, #9.
   High-quality diagnostics with side-by-side comparisons. Tests on real hardware before submitting.
 - [@kelchm](https://github.com/kelchm): Designed and contributed the low-level primitives in #3 / #4. Good
-  architectural taste, willing to drop premature abstractions. Came back with #80 (buffered-receive ZLP fix), with a
+  architectural taste, willing to drop premature abstractions. Came back with #80 (buffered-receive ZLP fix) and #81 (`known_devices` for `PtpDevice`), with a
   hardware A/B on a Pixel 6a and a test per edge case.
 - [@juleskers](https://github.com/juleskers): Maintains the tested-devices tracker (#6). Fairphone 5 confirmed working
   with full integration suite. Put their 2014 Lumix DMC-TZ61 through ~7 test rounds in #12 until 17/17 passed, and

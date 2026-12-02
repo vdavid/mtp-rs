@@ -80,6 +80,10 @@ impl PtpDevice {
     }
 
     /// Open by location with custom timeout.
+    #[deprecated(
+        since = "0.41.0",
+        note = "use `PtpDevice::builder().timeout(timeout).open_by_location(location_id)`"
+    )]
     pub async fn open_by_location_with_timeout(
         location_id: u64,
         timeout: Duration,
@@ -96,6 +100,10 @@ impl PtpDevice {
     }
 
     /// Open by serial with custom timeout.
+    #[deprecated(
+        since = "0.41.0",
+        note = "use `PtpDevice::builder().timeout(timeout).open_by_serial(serial)`"
+    )]
     pub async fn open_by_serial_with_timeout(
         serial: &str,
         timeout: Duration,
@@ -112,6 +120,10 @@ impl PtpDevice {
     }
 
     /// Open the first available device with custom timeout.
+    #[deprecated(
+        since = "0.41.0",
+        note = "use `PtpDevice::builder().timeout(timeout).open_first()`"
+    )]
     pub async fn open_first_with_timeout(timeout: Duration) -> Result<Self, Error> {
         Self::builder().timeout(timeout).open_first().await
     }

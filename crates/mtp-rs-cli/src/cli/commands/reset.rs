@@ -41,9 +41,15 @@ pub async fn run(cli: &Cli) -> Result<(), CliError> {
     let timeout = Duration::from_secs(cli.timeout);
 
     let device = if let Some(serial) = &cli.device {
-        PtpDevice::open_by_serial_with_timeout(serial, timeout).await
+        PtpDevice::builder()
+            .timeout(timeout)
+            .open_by_serial(serial)
+            .await
     } else if let Some(location) = cli.location {
-        PtpDevice::open_by_location_with_timeout(location, timeout).await
+        PtpDevice::builder()
+            .timeout(timeout)
+            .open_by_location(location)
+            .await
     } else {
         let devices = PtpDevice::list_devices()
             .map_err(|e| CliError::from_mtp("list devices", e.into(), cli.verbose))?;
@@ -51,7 +57,12 @@ pub async fn run(cli: &Cli) -> Result<(), CliError> {
             [] => {
                 return Err(CliError::new(CliErrorKind::NoDevice, "no MTP device found"));
             }
-            [device] => PtpDevice::open_by_location_with_timeout(device.location_id, timeout).await,
+            [device] => {
+                PtpDevice::builder()
+                    .timeout(timeout)
+                    .open_by_location(device.location_id)
+                    .await
+            }
             _ => {
                 return Err(CliError::new(
                     CliErrorKind::AmbiguousSelection,

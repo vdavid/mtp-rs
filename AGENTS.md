@@ -129,6 +129,9 @@ The release that shaped this is 0.37.0 (#34). The goal: a 1.0 that's only a matt
   behind a feature, and a later 1.x promotes it. Feature-gated to stable is additive; the other direction is breaking.
 - **When to call it 1.0**: the clock restarted with 0.38.0 (2026-11-06, the `mtp::` download API, #60), the last breaking release so far; a later break restarts it. `ptp::` has had no break since 0.37.0 (2026-10-31). Track weeks since the last breaking change, per layer (`mtp::` and `ptp::`). At about 8–12
   weeks, release 1.0, possibly through a `1.0.0-rc.1`.
+- **Retire API by deprecating, then remove at 1.0.** Removing it before 1.0 is a break and restarts the clock. To
+  remove in 1.0: `PtpDevice::open_{first,by_location,by_serial}_with_timeout` (deprecated in 0.41.0; the builder
+  replaces them, as on `MtpDevice`).
 
 Policies (the README's "Stability" section says the same to users):
 

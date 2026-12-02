@@ -14,6 +14,14 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+### Added
+
+- **[lib] `ptp::PtpDevice` can find and open USB devices by caller-supplied VID/PID pairs.** `PtpDevice::list_devices_with_known` and `PtpDevice::builder()` (`PtpDeviceBuilder` with `timeout`, `known_devices`, `open_first`, `open_by_location`, and `open_by_serial`) bring the `known_devices` matching that `MtpDevice` and `DeviceWatchBuilder` already have to the low-level `ptp::` API, so a device with non-standard USB descriptors opens without `unstable-raw`. Contributed by [@kelchm](https://github.com/kelchm) in [#81](https://github.com/vdavid/mtp-rs/pull/81).
+
+### Deprecated
+
+- **[lib] `PtpDevice::open_first_with_timeout`, `open_by_location_with_timeout`, and `open_by_serial_with_timeout`.** Use `PtpDevice::builder().timeout(..)` and its `open_*` methods, like `MtpDevice`. They keep working and go away in 1.0.
+
 ## [0.40.1] - 2026-12-02
 
 Library `0.40.1` and CLI `0.12.2`. A fix only: a read that came to an exact multiple of 64 KiB no longer fails. No API change, so `^0.40` users get it through `cargo update`.
@@ -67,7 +75,6 @@ Library `0.39.0` and CLI `0.12.0`. Uploads to Android phones can go out in windo
 - **[cli] `ls` shows dates.** `ls --json` gives every object `modified` and `created`, in ISO 8601 as the device wrote them (`2026-11-03T14:22:05`, with an offset only when the device sent one), or `null` when there's none. `ls --long` (`-l`) adds a modification date column to the plain listing. New keys only, so scripts reading today's output keep working. [#69](https://github.com/vdavid/mtp-rs/issues/69)
 - **[lib] The virtual device forgets a pending upload description like Android does.** With `android: true`, any other command between `SendObjectInfo` and `SendObject` makes the `SendObject` fail with `NoValidObjectInfo` (0x2015), so a test can catch a host that lets another call in between. [#62](https://github.com/vdavid/mtp-rs/issues/62)
 - **[workspace] `mtp-bench` measures what paced downloads buy: how long a folder listing waits halfway through a big download**, held open against the default pacing and fixed windows, next to each download's total time (`--operations list_during`, `--list-during-sizes`, default 4 GB). Every report now opens with the date, OS, mtp-rs version and git commit, libmtp version, device and firmware, and the negotiated USB link speed, and the default sizes gained 1 GB, so pacing's cost shows on USB 3. [#65](https://github.com/vdavid/mtp-rs/issues/65)
-- **[lib] `ptp::PtpDevice` can discover and open USB devices by caller-supplied VID/PID pairs.** `PtpDevice::list_devices_with_known` and `PtpDevice::builder()` (`PtpDeviceBuilder` with `timeout`, `known_devices`, `open_first`, `open_by_location`, and `open_by_serial`) bring the same `known_devices` matching already on `MtpDevice` and `DeviceWatchBuilder` to the low-level `ptp::` API, without requiring `unstable-raw`.
 
 ### Changed
 
