@@ -14,6 +14,10 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-02
+
+Library `0.39.0` and CLI `0.12.0`. Uploads to Android phones can go out in windows, so the phone stays usable during a big upload, and dates survive where they can. An upload can no longer be broken by another call slipping in, Windows uploads keep their dates, and a big upload to a device that's slow to store it (a GPS unit) no longer fails after its last byte. The CLI's `get` and `put` keep dates and `ls` shows them. New API only, no breaking change (`just semver` clean), but as a 0.x minor it needs a `0.39` requirement.
+
 ### Fixed
 
 - **[lib] A big upload to a device that takes its time storing the file no longer fails at the very end.** A device answers an upload only once the file is stored. A phone does that as the bytes arrive, but a Garmin Edge 850 sat on a 3.6 GB file for longer than the 30 s timeout, so every upload of it failed after all its bytes had gone out, and the device threw the file away. The library now waits for that answer for the timeout plus a second per 4 MiB of the file (about 14 more minutes for 3.6 GB), and only a device that stays silent past that fails with `Error::Timeout`. A healthy device answers sooner, so it costs nothing there. The wait still stops for a cancel: `upload_with_progress` and `upload_with_pacing` call your progress callback about once a second with the full byte count while the device finishes, and a `ControlFlow::Break` then ends the upload as `Error::Cancelled` within about two seconds. `upload` without a callback, and `FileUpload::finish`, wait the deadline out.
