@@ -694,6 +694,13 @@ contribution) cuts a container longer than the read into `max_size` pieces at th
 - Rebase-merged with authorship kept; ships in the next release. Follow-up docs (AGENTS.md § Paced downloads no longer
   claims a window is always one chunk) landed separately.
 
+### #80: Buffered receives fail on a trailing zero-length packet (merged 2026-12-02)
+
+PR #80 by [@kelchm](https://github.com/kelchm): `execute_with_receive` and session-less `GetDeviceInfo` failed with `Empty response` when a data container's last read exactly filled the 64 KiB buffer, because the ZLP that ends the phase then arrives as its own empty read. Extracted a shared `ContainerReader` that skips one such read and keeps every other empty read an error (AGENTS.md § Receiving data containers).
+
+- **Evidence**: hardware A/B on a Pixel 6a (macOS/nusb, read-only `read_range`): 65,524 / 131,060 / 1,048,564 bytes failed before (next op 307–309 ms, a recovery drain) and matched a streaming download after; neighbor sizes fine both ways. Read-only integration suite 13/13.
+- **Review**: correct in USB terms (a ZLP only shows up as its own read when the buffer is full), one test per rejected case, merged clean onto `main` with the `ptp::` tests and clippy green. No API change, so patch-eligible. Rebase-merged with authorship kept.
+
 ### #72 / #73 / #74: Stale advisory ignores, and `chrono` through the benchmark (closed 2026-11-23)
 
 Issue #73 and PR #74 by [@zyl71](https://github.com/zyl71) (first contribution, AI-assisted, disclosed): `deny.toml` still ignored RUSTSEC-2026-0097 (`rand`), but `Cargo.lock` had moved to the fixed `rand` 0.10.3, so the entry muted nothing. Correct; squash-merged 2026-11-23 after we ran its CI (first-time contributor runs need approval). Issue #72 (github-actions, RUSTSEC-2026-0543 `chrono` unmaintained) was red on the daily audit at the same time.
@@ -745,7 +752,8 @@ Cross-cutting summary of every quirk currently handled or known. Sorted by devic
 - [@num13ru](https://github.com/num13ru): Kindle Paperwhite owner. Reported and/or shipped fixes across #2, #8, #9.
   High-quality diagnostics with side-by-side comparisons. Tests on real hardware before submitting.
 - [@kelchm](https://github.com/kelchm): Designed and contributed the low-level primitives in #3 / #4. Good
-  architectural taste, willing to drop premature abstractions.
+  architectural taste, willing to drop premature abstractions. Came back with #80 (buffered-receive ZLP fix), with a
+  hardware A/B on a Pixel 6a and a test per edge case.
 - [@juleskers](https://github.com/juleskers): Maintains the tested-devices tracker (#6). Fairphone 5 confirmed working
   with full integration suite. Put their 2014 Lumix DMC-TZ61 through ~7 test rounds in #12 until 17/17 passed, and
   filed nusb#212. Retests take weeks, so bundle asks.

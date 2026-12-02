@@ -1012,9 +1012,18 @@ devices (Garmin Forerunner 955, observed) send the 12-byte container header in
 one bulk transfer and the payload in a follow-up transfer. **Any new code path
 that calls `receive_bulk()` and expects a `DataContainer` must accumulate
 transfers until `bytes.len() >= total_length` (read from the first 4 bytes of
-the header) before parsing.** See `PtpSession::execute_with_receive` and
-`PtpDevice::get_device_info` for the canonical pattern. Skipping this loop
-breaks GetDeviceInfo on spec-compliant devices that split.
+the header) before parsing.** Use `ContainerReader` (`ptp/session/mod.rs`), which
+`PtpSession::execute_with_receive` and `PtpDevice::get_device_info` share; don't
+copy the loop. Skipping it breaks GetDeviceInfo on spec-compliant devices that split.
+
+**A container whose last read fills the 64 KiB buffer is followed by a separate
+empty read**: the zero-length packet that ends a data phase on a packet boundary
+arrives as its own transfer when the buffer is already full. `ContainerReader`
+skips exactly one empty read there and nowhere else (before data, mid-container,
+twice in a row, after a short read all stay `Empty response` errors). Before #80
+a buffered read of an exact 64 KiB multiple failed and the next op paid a ~300 ms
+recovery drain (Pixel 6a, macOS/nusb, `read_range` of 65,524 bytes). `ReceiveStream`
+has the same rule (`expect_zero_length_packet`).
 
 `ReceiveStream` (the streaming download path) does **not** accumulate: it hands
 each chunk out of a `BytesMut` with `split_to`, which advances the front, so the

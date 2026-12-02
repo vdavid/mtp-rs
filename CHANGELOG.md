@@ -14,6 +14,10 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+### Fixed
+
+- **[lib] A buffered read whose data came to an exact multiple of 64 KiB no longer fails with `Empty response`** (`Storage::read_range`, thumbnails, handle and property lists, `GetDeviceInfo`). The device ends such a data phase with a zero-length packet, which arrived as its own empty read; the next operation also paid a ~300 ms recovery drain. Contributed by [@kelchm](https://github.com/kelchm) in [#80](https://github.com/vdavid/mtp-rs/pull/80).
+
 ## [0.40.0] - 2026-12-02
 
 Library `0.40.0` and CLI `0.12.1`. An upload to a device that takes every byte and then never answers now fails with its own error, so an app can stop there instead of sending the whole file again. New API only, no breaking change (`just semver` clean), but as a 0.x minor it needs a `0.40` requirement.
