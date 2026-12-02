@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "mtp-rs"
-version = "0.40.1"
+version = "0.41.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -794,7 +794,7 @@ dependencies = [
 
 [[package]]
 name = "mtp-rs-cli"
-version = "0.12.2"
+version = "0.12.3"
 dependencies = [
  "bytes",
  "clap",

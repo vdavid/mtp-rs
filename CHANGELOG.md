@@ -14,6 +14,10 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-02
+
+Library `0.41.0` and CLI `0.12.3`. `ptp::PtpDevice` can find and open devices with non-standard USB descriptors on the stable API, through a new builder that replaces its `_with_timeout` opens. New API only, no breaking change (`just semver` clean), but as a 0.x minor it needs a `0.41` requirement.
+
 ### Added
 
 - **[lib] `ptp::PtpDevice` can find and open USB devices by caller-supplied VID/PID pairs.** `PtpDevice::list_devices_with_known` and `PtpDevice::builder()` (`PtpDeviceBuilder` with `timeout`, `known_devices`, `open_first`, `open_by_location`, and `open_by_serial`) bring the `known_devices` matching that `MtpDevice` and `DeviceWatchBuilder` already have to the low-level `ptp::` API, so a device with non-standard USB descriptors opens without `unstable-raw`. Contributed by [@kelchm](https://github.com/kelchm) in [#81](https://github.com/vdavid/mtp-rs/pull/81).
