@@ -10,6 +10,8 @@ A pure-Rust, async MTP/PTP library.
 No C dependencies, and faster than libmtp on big files: 1.3x on 1 GB downloads and 1.8x on 1 GB uploads to a Pixel 9 Pro XL.
 Lists big Android folders fast: 3,248 photos in 0.4 s.
 
+Used in production by [Cmdr](https://getcmdr.com), a fast, keyboard-first file manager for macOS, to copy files to and from Android phones on a Mac without Android File Transfer.
+
 Talk to Android phones, e-book readers incl. Kindle, and digital cameras over USB.
 No `libmtp`, no `libusb`, no FFI, just async Rust built on [`nusb`](https://crates.io/crates/nusb).
 
@@ -681,7 +683,7 @@ WPD COM stack winmtp uses on Windows.
 
 - [Android Bridge](https://android-bridge.com/): a macOS app for moving files to and from an Android phone, with
   drag-and-drop, SHA-256 copy verification, and resumable moves.
-- [Cmdr](https://github.com/getcmdr/cmdr): an AI-native file manager that browses MTP devices alongside local folders.
+- [Cmdr](https://getcmdr.com): an AI-native file manager that browses MTP devices alongside local folders.
 - [EyeCanSee](https://github.com/IoSonoPiero/eyecansee): an image and video viewer and manager for Linux and
   Windows that browses, copies, and converts photos and videos on Android phones, disks, and servers.
 - [mtp-mount](https://github.com/vdavid/mtp-mount): mounts a phone or camera as a normal folder over FUSE, writes

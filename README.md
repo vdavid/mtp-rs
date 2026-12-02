@@ -6,6 +6,8 @@
 Pure-Rust MTP/PTP for modern Android phones, e-readers, Garmin watches, and cameras. No `libmtp`, no `libusb`, no FFI.
 Async, runtime-agnostic, faster than libmtp on big files, and big Android folders list in a fraction of a second.
 
+Used in production by [Cmdr](https://getcmdr.com), a fast, keyboard-first file manager for macOS, to copy files to and from Android phones on a Mac without Android File Transfer.
+
 This repo ships two crates:
 
 | Crate                                  | What it is                                                | Page                                                                             |
@@ -31,7 +33,7 @@ minor version bump, and the changelog always says so.
 
 ## Sister projects
 
-- [Cmdr](https://github.com/getcmdr/cmdr): an extremely fast, keyboard-driven two-pane file manager for macOS that uses `mtp-rs` for MTP access.
+- [Cmdr](https://getcmdr.com): an extremely fast, keyboard-driven two-pane file manager for macOS that uses `mtp-rs` for MTP access.
 - [mtp-mount](https://github.com/vdavid/mtp-mount): mount a phone or camera as a normal folder, via FUSE. Unlike gvfs,
   it can also _write_, so `cp` and `rsync` onto the device work.
 
