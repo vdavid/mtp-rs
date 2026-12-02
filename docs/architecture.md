@@ -317,6 +317,9 @@ impl Error {
 `ptp::PtpError` has the same predicate, for `DeviceBusy` and `Timeout`. Its other predicates must answer the same as the
 neutral error's too, so they classify USB failures by nusb's kind, never by message text.
 
+`NoAnswerAfterData` (a device that took every byte of an upload but never answered) is deliberately not retryable: a
+resend ends the same way. See `AGENTS.md` § Streaming uploads.
+
 ## File ownership
 
 | File                | Responsibility                                |

@@ -709,7 +709,7 @@ async fn abandon(mut body: Box<dyn UploadBody>, source: &Error) {
     body.keep_on_drop();
     let session_gone = matches!(
         source,
-        Error::Timeout | Error::Disconnected | Error::DeviceReset
+        Error::Timeout | Error::NoAnswerAfterData | Error::Disconnected | Error::DeviceReset
     );
     if !session_gone {
         if let Err(e) = body.abandon().await {

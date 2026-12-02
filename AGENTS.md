@@ -911,7 +911,11 @@ file in RAM. Key implementation notes:
   stop token, which `UsbBackend::upload` hands to `send_object_with_info`; the
   session then ends the transaction at once (`recover_if_needed`) and returns
   `Cancelled` with the object as `partial`. `Storage::upload` without a
-  callback, and `FileUpload::finish`, wait the deadline out. ❌ Don't shorten
+  callback, and `FileUpload::finish`, wait the deadline out. Past the deadline
+  the call fails with `NoAnswerAfterData` (both `PtpError` and `mtp::Error`),
+  never `Timeout`: the data arrived, so a consumer that retries timeouts would
+  resend a whole file to a stuck device (Cmdr did, three times, with its bar at
+  100%). It isn't `is_retryable`. ❌ Don't shorten
   the wait back to one bulk timeout, and don't wrap it in a timeout of your
   own: both cut off a device that's working. The virtual device models it with
   `send_object_answer_delay` (`transport/virtual_device/late_answer_tests.rs`).

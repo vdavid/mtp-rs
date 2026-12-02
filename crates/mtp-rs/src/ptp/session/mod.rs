@@ -924,8 +924,9 @@ impl PtpSession {
     }
 
     /// Read one answer the device may be slow to send: steps of at most [`ANSWER_POLL`], so the
-    /// cancel is checked between them, until `wait.deadline` has passed. A transport `Timeout`
-    /// loses nothing (the read stays in flight), so a late answer still arrives whole.
+    /// cancel is checked between them, until `wait.deadline` has passed, then
+    /// [`NoAnswerAfterData`](Error::NoAnswerAfterData). A transport `Timeout` loses nothing (the
+    /// read stays in flight), so a late answer still arrives whole.
     async fn receive_late_answer(
         &self,
         operation: OperationCode,
@@ -954,7 +955,9 @@ impl PtpSession {
                             operation,
                             waited
                         );
-                        return Err(Error::Timeout);
+                        // Not `Timeout`: the data arrived, so a caller that retries timeouts
+                        // would resend it all to a device that's stuck (Cmdr ERR-K5BBD).
+                        return Err(Error::NoAnswerAfterData);
                     }
                 }
                 Ok(bytes) => {

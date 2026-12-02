@@ -139,6 +139,17 @@ pub enum Error {
     /// it (issue #59, `AGENTS.md` § Known device quirks).
     #[error("an object with that name already exists in the destination folder")]
     AlreadyExists,
+
+    /// The device took every byte of an upload, then didn't answer within the deadline: the
+    /// transport's timeout plus 1 s per 4 MiB of the file.
+    ///
+    /// A device answers an upload once it has stored the file, so this one is stuck storing
+    /// it. Unlike [`Timeout`](Self::Timeout), uploading again isn't a cure (it ends the same
+    /// way), so it isn't [retryable](Self::is_retryable). Whether the device kept the object
+    /// is unknown: [`UploadError::partial`] carries its handle, and the next operation's
+    /// recovery cancels the transaction, after which a device usually drops it.
+    #[error("the device took all the data but didn't answer in time")]
+    NoAnswerAfterData,
 }
 
 impl Error {
@@ -229,6 +240,7 @@ impl From<crate::error::PtpError> for Error {
             Low::NoDevice => Error::NoDevice,
             Low::Cancelled => Error::Cancelled,
             Low::DeviceReset => Error::DeviceReset,
+            Low::NoAnswerAfterData => Error::NoAnswerAfterData,
             // The neutral API only ever sends names, so a too-long string is a too-long name.
             Low::StringTooLong { units } => Error::NameTooLong { units },
         }
@@ -323,5 +335,17 @@ mod tests {
 
         assert!(!Error::Busy.is_disconnected());
         assert!(!Error::Timeout.is_disconnected());
+    }
+
+    #[test]
+    fn no_answer_after_data_is_final_where_a_timeout_is_retryable() {
+        // A resend of a file the device already took ends the same way (Cmdr ERR-K5BBD).
+        assert!(Error::Timeout.is_retryable());
+        assert!(!Error::NoAnswerAfterData.is_retryable());
+        assert!(!crate::PtpError::NoAnswerAfterData.is_retryable());
+        assert!(matches!(
+            Error::from(crate::PtpError::NoAnswerAfterData),
+            Error::NoAnswerAfterData
+        ));
     }
 }

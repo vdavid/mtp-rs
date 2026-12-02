@@ -79,6 +79,12 @@ impl CliError {
                 Error::Timeout => {
                     Self::new(CliErrorKind::Transfer, format!("{context}: timed out"))
                 }
+                Error::NoAnswerAfterData => Self::new(
+                    CliErrorKind::Transfer,
+                    format!(
+                        "{context}: the device took all the data but didn't confirm it stored it"
+                    ),
+                ),
                 Error::Busy => Self::new(
                     CliErrorKind::Transfer,
                     format!("{context}: device busy, try again"),

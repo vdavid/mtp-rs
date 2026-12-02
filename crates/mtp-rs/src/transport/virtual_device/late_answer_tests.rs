@@ -83,7 +83,7 @@ async fn an_answer_after_the_bulk_timeout_still_completes_the_upload() {
 }
 
 #[tokio::test]
-async fn a_device_that_never_answers_times_out_at_the_size_scaled_deadline() {
+async fn a_device_that_never_answers_ends_with_no_answer_after_data_at_the_size_scaled_deadline() {
     let dir = tempfile::tempdir().unwrap();
     let serial = "late-answer-timeout";
     // 1 MiB buys 250 ms over the 100 ms base, far short of the device's 30 s.
@@ -101,7 +101,13 @@ async fn a_device_that_never_answers_times_out_at_the_size_scaled_deadline() {
         .await
         .unwrap_err();
 
-    assert!(matches!(err.source, Error::Timeout), "{:?}", err.source);
+    // Not a plain `Timeout`: every byte went out, so sending them again is no cure.
+    assert!(
+        matches!(err.source, Error::NoAnswerAfterData),
+        "{:?}",
+        err.source
+    );
+    assert!(!err.source.is_retryable());
     assert!(
         err.partial.is_some(),
         "the object exists, so the caller can delete it"

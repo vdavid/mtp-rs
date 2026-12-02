@@ -100,6 +100,18 @@ pub enum PtpError {
     /// `docs/notes/android-wedges-and-the-reset-kill-switch.md`.
     #[error("device was reset to recover from a wedged cancel; reopen to continue")]
     DeviceReset,
+
+    // New variants go at the end: inserting one shifts the discriminants of those after it,
+    // which `just semver` reports as a break.
+    /// The device took every byte of a data phase (a `SendObject`, say), then didn't answer
+    /// within the deadline: the transport's timeout plus 1 s per 4 MiB sent.
+    ///
+    /// Unlike [`Timeout`](Self::Timeout), the data arrived, so sending it again isn't a cure:
+    /// a device that can't store a file at 4 MiB/s is stuck, and a resend ends the same way.
+    /// Not retryable. Whether the device kept the object is unknown; the next operation's
+    /// recovery cancels the transaction, after which a device usually drops it.
+    #[error("the device took all the data but didn't answer in time")]
+    NoAnswerAfterData,
 }
 
 impl PtpError {
