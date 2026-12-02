@@ -14,6 +14,10 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+## [0.40.1] - 2026-12-02
+
+Library `0.40.1` and CLI `0.12.2`. A fix only: a read that came to an exact multiple of 64 KiB no longer fails. No API change, so `^0.40` users get it through `cargo update`.
+
 ### Fixed
 
 - **[lib] A buffered read whose data came to an exact multiple of 64 KiB no longer fails with `Empty response`** (`Storage::read_range`, thumbnails, handle and property lists, `GetDeviceInfo`). The device ends such a data phase with a zero-length packet, which arrived as its own empty read; the next operation also paid a ~300 ms recovery drain. Contributed by [@kelchm](https://github.com/kelchm) in [#80](https://github.com/vdavid/mtp-rs/pull/80).
