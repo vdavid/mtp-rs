@@ -3219,6 +3219,66 @@ mod tests {
         );
     }
 
+    /// A backing dir given through a symlink (on macOS, every tempdir: `/var` →
+    /// `/private/var`) must still report deletes. notify reports event paths in the
+    /// spelling the dir was watched under, and a removed file can't be
+    /// canonicalized, so if the watched spelling ever differs from the canonical
+    /// one the watcher's storage lookup misses the delete silently.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial_test::serial(fs_watcher)]
+    async fn fs_watcher_detects_file_removal_through_symlinked_backing_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_dir = dir.path().join("real");
+        std::fs::create_dir(&real_dir).unwrap();
+        let linked_dir = dir.path().join("linked");
+        std::os::unix::fs::symlink(&real_dir, &linked_dir).unwrap();
+        assert_ne!(linked_dir, linked_dir.canonicalize().unwrap());
+
+        let config = VirtualDeviceConfig {
+            serial: "test-fswatch-rm-symlink".into(),
+            storages: vec![VirtualStorageConfig {
+                description: "Internal Storage".into(),
+                capacity: 1024 * 1024 * 1024,
+                // Deliberately NOT canonicalized: this test is about that spelling.
+                backing_dir: linked_dir.clone(),
+                read_only: false,
+            }],
+            watch_backing_dirs: true,
+            ..Default::default()
+        };
+
+        let device = MtpDevice::builder().open_virtual(config).await.unwrap();
+        wait_for_watcher_ready(&device, &linked_dir).await;
+
+        std::fs::write(linked_dir.join("will_be_removed.txt"), "bye").unwrap();
+        while poll_event_with_retry(&device, Duration::from_millis(500))
+            .await
+            .is_some()
+        {}
+
+        std::fs::remove_file(linked_dir.join("will_be_removed.txt")).unwrap();
+
+        let mut events = Vec::new();
+        while let Some(event) = poll_event_with_retry(&device, Duration::from_secs(5)).await {
+            events.push(event);
+            if events.len() >= 10
+                || events
+                    .iter()
+                    .any(|e| matches!(e, crate::mtp::DeviceEvent::ObjectRemoved { .. }))
+            {
+                break;
+            }
+        }
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, crate::mtp::DeviceEvent::ObjectRemoved { .. })),
+            "expected ObjectRemoved through a symlinked backing dir, got {:?}",
+            events
+        );
+    }
+
     #[tokio::test]
     #[serial_test::serial(fs_watcher)]
     async fn fs_watcher_dedup_suppresses_mtp_events() {

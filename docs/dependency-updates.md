@@ -126,6 +126,11 @@ job checks the consumer's view independently.
   - **Worth weighing at that point**: windows-rs recommends that libraries skip the `windows` umbrella crate and
     generate only the APIs they use with `windows-bindgen`. That means fewer dependencies and less version churn for
     downstream consumers such as Cmdr.
+- **`notify`** (optional, `virtual-device` only): a range across majors, `>=8, <10`, since no public type names it and
+  our code builds unchanged against both. 9 needs Rust 1.91, so MSRV consumers resolve 8 and the committed `Cargo.lock`
+  holds 9 (verified with `just msrv` on 1.90 and the `fs_watcher` tests on stable against 8.2.2 and 9.0.0, 2026-12-02).
+  When 10 arrives, widen the range the same way if the code still builds against all of them, rather than bumping
+  the floor.
 - **`actions/checkout`**: majors are safe here. The v7 breaking change blocks checking out fork PR code under
   `pull_request_target` and `workflow_run`, and our workflows use neither trigger. Re-check if one gets added.
 - **Rust toolchain in workflows**: Renovate's `github-actions` manager reads `toolchain:` inputs as a `rust`

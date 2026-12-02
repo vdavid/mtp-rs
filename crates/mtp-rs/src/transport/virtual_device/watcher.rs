@@ -61,6 +61,11 @@ pub(super) fn start_fs_watcher(
             })
             .collect()
     };
+    // Watch the very spellings the callback compares against. notify reports
+    // event paths under the watched spelling, and a removed file can't be
+    // canonicalized back, so watching a symlinked spelling (macOS tempdirs:
+    // `/var` → `/private/var`) would make every delete miss its storage.
+    let watch_dirs: Vec<PathBuf> = storage_map.iter().map(|(dir, _)| dir.clone()).collect();
 
     let mut watcher = RecommendedWatcher::new(
         move |res: Result<notify::Event, notify::Error>| {
@@ -75,12 +80,9 @@ pub(super) fn start_fs_watcher(
     )
     .ok()?;
 
-    // Watch all backing directories recursively.
-    let state_lock = state.lock().unwrap();
-    for storage in &state_lock.storages {
-        let _ = watcher.watch(&storage.config.backing_dir, RecursiveMode::Recursive);
+    for dir in &watch_dirs {
+        let _ = watcher.watch(dir, RecursiveMode::Recursive);
     }
-    drop(state_lock);
 
     Some(watcher)
 }

@@ -45,7 +45,7 @@ async-trait = "0.1"
 bytes = "1.5"
 
 # Filesystem watching for virtual device
-notify = { version = "8", optional = true }
+notify = { version = ">=8, <10", optional = true }
 
 # For thiserror derive
 thiserror = "2"

@@ -29,6 +29,11 @@ allow = [
     "CC0-1.0",
     "ISC",
 ]
+# Boost (BSL-1.0, permissive) for one crate only: `xxhash-rust`, which `notify` 9 pulls in under the
+# `virtual-device` feature. Cmdr, our main consumer, allows BSL-1.0 already.
+exceptions = [
+    { allow = ["BSL-1.0"], crate = "xxhash-rust" },
+]
 
 [bans]
 multiple-versions = "allow"  # Transitive deps often have duplicates we can't control

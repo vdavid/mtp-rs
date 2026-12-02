@@ -44,6 +44,7 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 ### Changed
 
 - **[lib] An upload cancelled from its progress callback before any byte went out creates nothing.** A held-open upload now starts with its first chunk, so a `ControlFlow::Break` on that chunk leaves no object behind (`UploadError::partial` is `None`), where a device that keeps partials (a camera) used to keep an empty one.
+- **[lib] The `virtual-device` feature accepts `notify` 8 or 9** (`>=8, <10`), so an app already on `notify` 9 no longer builds two copies. `notify` 9 needs Rust 1.91; on our MSRV (1.90), Cargo's MSRV-aware resolver picks 8. The watcher now watches each backing dir under the exact canonical path it compares event paths against, so a delete under a symlinked backing dir (every macOS tempdir: `/var` → `/private/var`) can't slip past it.
 
 ## [0.38.1] - 2026-11-11
 
