@@ -283,6 +283,9 @@ pub(crate) trait MtpBackend: Send + Sync {
     async fn thumbnail(&self, obj: ObjectHandle) -> Result<Vec<u8>, Error>;
 
     /// Create a new object under `parent` on `storage` and stream its data.
+    ///
+    /// `stop` ends the wait for the device's answer after the last byte, which a device storing
+    /// a big file can make long (`Error::Cancelled`, with the object as `partial`).
     async fn upload(
         &self,
         storage: StorageId,
@@ -290,6 +293,7 @@ pub(crate) trait MtpBackend: Send + Sync {
         info: NewObjectInfo,
         data: UploadStream<'_>,
         progress: Option<ProgressFn<'_>>,
+        stop: Option<crate::CancelToken>,
     ) -> Result<ObjectHandle, UploadError>;
 
     /// Whether uploads can go out in windows that free the device between them (the USB backend

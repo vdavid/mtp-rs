@@ -1067,6 +1067,7 @@ impl MtpBackend for UsbBackend {
         info: NewObjectInfo,
         data: UploadStream<'_>,
         progress: Option<ProgressFn<'_>>,
+        stop: Option<crate::CancelToken>,
     ) -> Result<ObjectHandle, UploadError> {
         let total_size = info.size;
         let object_info = info.to_object_info();
@@ -1108,6 +1109,7 @@ impl MtpBackend for UsbBackend {
                 &object_info,
                 total_size,
                 progress_stream,
+                stop.as_ref(),
             )
             .await
         {
@@ -2348,6 +2350,7 @@ mod tests {
                 None,
                 NewObjectInfo::file("file.bin", 4),
                 Box::pin(data),
+                None,
                 None,
             )
             .await

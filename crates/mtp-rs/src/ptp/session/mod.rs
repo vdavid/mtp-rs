@@ -15,11 +15,48 @@ use crate::ptp::{
     ObjectHandle, OperationCode, ResponseCode, ResponseContainer, SessionId, TransactionId,
 };
 use crate::transport::Transport;
+use crate::CancelToken;
 use crate::PtpError as Error;
 pub(crate) use lock::CallGuard;
 use lock::OperationLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
+
+/// The slowest a device may write a file away once it has all the bytes, before the host gives
+/// up on its answer: the rate the wait after a data phase grows by (see [`answer_deadline`]).
+///
+/// A device answers a `SendObject` only once it has stored the file. A phone does that as the
+/// bytes come in, so it answers at once. A Garmin Edge 850 took a 3.6 GB file's bytes in about
+/// 270 s, and the upload then timed out 35 s after the last of them moved, twice (the user
+/// cancelled a third run); a 151 MB file did the same three times after that (macOS/nusb, Cmdr
+/// 0.62.0 reports ERR-K5BBD
+/// and ERR-2QTNG, 2026-12-01; read from the app's log, which can't tell a late answer from a
+/// stalled last transfer). The next operation's recovery then cancelled the transaction, and the
+/// device had dropped the file. 4 MiB/s is well under what any USB 2 storage writes, so a device
+/// that's working answers inside the deadline; one that doesn't is stuck, and a cancel ends the
+/// wait sooner.
+pub(crate) const SLOWEST_STORE_BYTES_PER_SEC: u64 = 4 * 1024 * 1024;
+
+/// How often a wait for a late answer checks for a cancel.
+pub(crate) const ANSWER_POLL: Duration = Duration::from_secs(1);
+
+/// How long a device may take to answer a data phase of `data_len` bytes once the last of them
+/// went out: the transport's own timeout, plus time to store `data_len` bytes at
+/// [`SLOWEST_STORE_BYTES_PER_SEC`]. 3.6 GB comes to about 14 minutes over the base.
+pub(crate) fn answer_deadline(bulk_timeout: Duration, data_len: u64) -> Duration {
+    let store_ms = data_len.saturating_mul(1000) / SLOWEST_STORE_BYTES_PER_SEC;
+    bulk_timeout.saturating_add(Duration::from_millis(store_ms))
+}
+
+/// How long [`PtpSession::receive_response_waiting`] waits for an answer, and what stops it.
+#[derive(Clone, Copy)]
+pub(crate) struct AnswerWait<'a> {
+    /// The whole wait, from the first read.
+    pub(crate) deadline: Duration,
+    /// Ends the wait early with `Cancelled`, checked every [`ANSWER_POLL`].
+    pub(crate) cancel: Option<&'a CancelToken>,
+}
 
 /// Container header size in bytes.
 pub(crate) const HEADER_SIZE: usize = 12;
@@ -851,9 +888,23 @@ impl PtpSession {
         tx_id: u32,
         operation: OperationCode,
     ) -> Result<ResponseContainer, Error> {
+        self.receive_response_waiting(tx_id, operation, None).await
+    }
+
+    /// [`receive_response`](Self::receive_response), with `wait` saying how long the device may
+    /// take to answer and what stops the wait early. `None` is one read at the transport's timeout.
+    pub(crate) async fn receive_response_waiting(
+        &self,
+        tx_id: u32,
+        operation: OperationCode,
+        wait: Option<AnswerWait<'_>>,
+    ) -> Result<ResponseContainer, Error> {
         let mut skipped = 0;
         loop {
-            let response_bytes = self.transport.receive_bulk(512).await?;
+            let response_bytes = match &wait {
+                None => self.transport.receive_bulk(512).await?,
+                Some(wait) => self.receive_late_answer(operation, wait).await?,
+            };
             let response = ResponseContainer::from_bytes(&response_bytes)?;
             if response.transaction_id == tx_id {
                 return Ok(response);
@@ -869,6 +920,56 @@ impl PtpSession {
                 response.transaction_id,
                 tx_id
             );
+        }
+    }
+
+    /// Read one answer the device may be slow to send: steps of at most [`ANSWER_POLL`], so the
+    /// cancel is checked between them, until `wait.deadline` has passed. A transport `Timeout`
+    /// loses nothing (the read stays in flight), so a late answer still arrives whole.
+    async fn receive_late_answer(
+        &self,
+        operation: OperationCode,
+        wait: &AnswerWait<'_>,
+    ) -> Result<Vec<u8>, Error> {
+        let mut waited = Duration::ZERO;
+        loop {
+            let step = ANSWER_POLL.min(wait.deadline.saturating_sub(waited));
+            match self.transport.receive_bulk_within(512, step).await {
+                Err(Error::Timeout) => {
+                    // A transport may time out early (the virtual device's wedge answers at
+                    // once), so count the step, not the clock: a device that never answers
+                    // still ends at the deadline, and a test never waits it out.
+                    waited += step;
+                    if wait.cancel.is_some_and(CancelToken::is_cancelled) {
+                        diag_debug!(
+                            "{:?}: cancelled after {:?} waiting for the answer",
+                            operation,
+                            waited
+                        );
+                        return Err(Error::Cancelled);
+                    }
+                    if waited >= wait.deadline {
+                        diag_debug!(
+                            "{:?}: no answer {:?} after the data phase, giving up",
+                            operation,
+                            waited
+                        );
+                        return Err(Error::Timeout);
+                    }
+                }
+                Ok(bytes) => {
+                    if waited > self.transport.bulk_timeout() {
+                        diag_debug!(
+                            "{:?}: answered {:?} after the data phase, past the {:?} bulk timeout",
+                            operation,
+                            waited,
+                            self.transport.bulk_timeout()
+                        );
+                    }
+                    return Ok(bytes);
+                }
+                Err(e) => return Err(e),
+            }
         }
     }
 
@@ -1117,6 +1218,21 @@ mod tests {
         assert!(result.is_err());
         assert!(mock.get_sends().iter().all(|s| !s.is_empty()));
         assert_eq!(mock.get_cancel_calls(), vec![1]);
+    }
+
+    #[test]
+    fn the_answer_wait_grows_with_the_data_from_the_bulk_timeout() {
+        let base = Duration::from_secs(30);
+        assert_eq!(answer_deadline(base, 0), base);
+        assert_eq!(
+            answer_deadline(base, SLOWEST_STORE_BYTES_PER_SEC),
+            base + Duration::from_secs(1)
+        );
+        // The Garmin file from ERR-K5BBD: about 14 minutes over the base.
+        let garmin = answer_deadline(base, 3_601_858_560) - base;
+        assert!((Duration::from_secs(850)..Duration::from_secs(870)).contains(&garmin));
+        // Never overflows.
+        assert_eq!(answer_deadline(Duration::MAX, u64::MAX), Duration::MAX);
     }
 
     #[test]

@@ -245,6 +245,8 @@ impl MtpBackend for WpdBackend {
         info: NewObjectInfo,
         mut data: UploadStream<'_>,
         mut progress: Option<ProgressFn<'_>>,
+        // WPD's commit is one COM call with no wait to cut short.
+        _stop: Option<crate::CancelToken>,
     ) -> Result<ObjectHandle, UploadError> {
         // Stream the source straight to the worker over a bounded channel: each chunk is written to
         // the device as it arrives, so peak memory is a few in-flight chunks, not the file size. A

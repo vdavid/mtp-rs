@@ -318,6 +318,9 @@ pub struct FileUpload {
     /// Bytes the caller handed over.
     sent: u64,
     done: bool,
+    /// Ends a held-open upload's wait for the device's answer after the last byte (see
+    /// [`upload_stream`], which flips it from the progress callback).
+    stop: crate::CancelToken,
 }
 
 impl FileUpload {
@@ -372,6 +375,7 @@ impl FileUpload {
             size,
             sent: 0,
             done: false,
+            stop: crate::CancelToken::new(),
         })
     }
 
@@ -484,7 +488,7 @@ impl FileUpload {
             } => {
                 // An empty file never got a chunk to start it.
                 if transfer.is_none() {
-                    *transfer = Some(start_held(backend, start.take()));
+                    *transfer = Some(start_held(backend, start.take(), &self.stop));
                 }
                 let handle = transfer.take().expect("started above").close().await?;
                 if let (Some(sent), Some(dates)) = (*probe, backend.upload_dates()) {
@@ -594,7 +598,8 @@ impl FileUpload {
         if chunk.is_empty() {
             return Ok(());
         }
-        let transfer = transfer.get_or_insert_with(|| start_held(backend, start.take()));
+        let stop = &self.stop;
+        let transfer = transfer.get_or_insert_with(|| start_held(backend, start.take(), stop));
         match transfer.feed(Ok(chunk)).await {
             Ok(()) => Ok(()),
             // The upload ended before it took all the data.
@@ -682,13 +687,15 @@ impl FileUpload {
 fn start_held(
     backend: &Arc<dyn MtpBackend>,
     start: Option<(StorageId, Option<ObjectHandle>, NewObjectInfo)>,
+    stop: &crate::CancelToken,
 ) -> InFlight<HeldFuture> {
     let (storage, parent, info) = start.expect("a held-open upload starts once");
     let backend = Arc::clone(backend);
+    let stop = stop.clone();
     let (tx, rx) = mpsc::channel(0);
     let future = async move {
         backend
-            .upload(storage, parent, info, Box::pin(rx), None)
+            .upload(storage, parent, info, Box::pin(rx), None, Some(stop))
             .await
     }
     .boxed();
@@ -713,6 +720,12 @@ async fn abandon(mut body: Box<dyn UploadBody>, source: &Error) {
 
 /// Upload a stream: [`FileUpload`] fed from `data`, with the progress callback told about each
 /// chunk as it's read, and a `Break` stopping the upload as a cancel.
+///
+/// After the last chunk, a device can take minutes to answer while it stores a big file (a
+/// Garmin GPS unit, see `SLOWEST_STORE_BYTES_PER_SEC` in `ptp::session`). The callback then runs
+/// every [`ANSWER_POLL`](crate::ptp::ANSWER_POLL) with the full byte count, so a
+/// `Break` still cancels. A stream error of kind `Interrupted` is a cancel too, the way a
+/// consumer that stops its own stream says so.
 pub(crate) async fn upload_stream<'a>(
     backend: Arc<dyn MtpBackend>,
     storage: StorageId,
@@ -729,8 +742,12 @@ pub(crate) async fn upload_stream<'a>(
         let chunk = match chunk {
             Ok(chunk) => chunk,
             Err(e) => {
-                let source = Error::Io {
-                    message: e.to_string(),
+                let source = if e.kind() == std::io::ErrorKind::Interrupted {
+                    Error::Cancelled
+                } else {
+                    Error::Io {
+                        message: e.to_string(),
+                    }
                 };
                 return Err(upload.fail_with(e, source).await);
             }
@@ -751,7 +768,41 @@ pub(crate) async fn upload_stream<'a>(
         }
         upload.write_chunk(chunk).await?;
     }
-    upload.finish().await
+    let Some(cb) = progress else {
+        return upload.finish().await;
+    };
+    finish_asking(upload, cb, read).await
+}
+
+/// [`FileUpload::finish`], asking `progress` every [`ANSWER_POLL`] whether to go on while the
+/// device takes its time to answer. A `Break` ends the wait (the session cancels the
+/// transaction), and the upload comes back `Cancelled`. Asked at most until the first `Break`.
+///
+/// [`ANSWER_POLL`]: crate::ptp::ANSWER_POLL
+async fn finish_asking(
+    upload: FileUpload,
+    mut progress: ProgressFn<'_>,
+    read: u64,
+) -> Result<ObjectHandle, UploadError> {
+    let stop = upload.stop.clone();
+    let total = upload.size;
+    let mut finish = Box::pin(upload.finish());
+    loop {
+        let tick = futures_timer::Delay::new(crate::ptp::ANSWER_POLL);
+        match futures::future::select(&mut finish, tick).await {
+            Either::Left((result, _)) => return result,
+            Either::Right(((), _)) => {
+                let p = Progress {
+                    bytes_transferred: read,
+                    total_bytes: Some(total),
+                };
+                if let ControlFlow::Break(()) = progress(p) {
+                    stop.cancel();
+                    return finish.await;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

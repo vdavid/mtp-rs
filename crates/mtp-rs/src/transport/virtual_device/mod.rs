@@ -81,9 +81,18 @@ pub struct VirtualTransport {
     /// Set when `GetDeviceInfo` shows Android's `MtpServer`, as the virtual device's does. See
     /// [`Transport::set_drain_on_cancel`].
     drain_on_cancel: AtomicBool,
+    /// The longest one read waits for an answer the device holds back
+    /// (`VirtualDeviceConfig::send_object_answer_delay`): the `MtpDeviceBuilder::timeout`.
+    bulk_timeout: Duration,
 }
 
 impl VirtualTransport {
+    /// Wait at most `timeout` per read for an answer the device holds back, as a USB read would.
+    pub(crate) fn with_bulk_timeout(mut self, timeout: Duration) -> Self {
+        self.bulk_timeout = timeout;
+        self
+    }
+
     /// Create a new virtual transport from a device configuration.
     ///
     /// The backing directories in each storage config should already exist.
@@ -110,6 +119,7 @@ impl VirtualTransport {
             serial,
             _watcher: watcher,
             drain_on_cancel: AtomicBool::new(false),
+            bulk_timeout: crate::transport::NusbTransport::DEFAULT_TIMEOUT,
         }
     }
 }
@@ -246,6 +256,13 @@ impl Transport for VirtualTransport {
                             &pending.params,
                             Some(payload),
                         );
+                        let delay = state.config.send_object_answer_delay;
+                        if pending.code == u16::from(crate::ptp::OperationCode::SendObject)
+                            && !payload.is_empty()
+                            && !delay.is_zero()
+                        {
+                            state.answer_held_until = Some(std::time::Instant::now() + delay);
+                        }
                     }
                     // AOSP's run loop reads a stray data container as a request, and
                     // `handleRequest` drops it without an answer ("wrong container type"). The
@@ -275,6 +292,35 @@ impl Transport for VirtualTransport {
     }
 
     async fn receive_bulk(&self, max_size: usize) -> Result<Vec<u8>, crate::PtpError> {
+        self.receive_bulk_within(max_size, self.bulk_timeout).await
+    }
+
+    fn bulk_timeout(&self) -> Duration {
+        self.bulk_timeout
+    }
+
+    async fn receive_bulk_within(
+        &self,
+        max_size: usize,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, crate::PtpError> {
+        // An answer the device holds back (`send_object_answer_delay`): wait for it like a USB
+        // read, at most `timeout`. The lock isn't held across the wait.
+        let held_for = {
+            let state = self.state.lock().unwrap();
+            state
+                .answer_held_until
+                .map(|due| due.saturating_duration_since(std::time::Instant::now()))
+        };
+        if let Some(left) = held_for {
+            if !left.is_zero() {
+                futures_timer::Delay::new(left.min(timeout)).await;
+                if left > timeout {
+                    return Err(crate::PtpError::Timeout);
+                }
+            }
+            self.state.lock().unwrap().answer_held_until = None;
+        }
         let mut state = self.state.lock().unwrap();
         // A wedged device still sends what it had queued (its answer to the refused command),
         // then nothing.
@@ -325,6 +371,7 @@ impl Transport for VirtualTransport {
             state.pending_command = None;
         }
         state.response_queue.clear();
+        state.answer_held_until = None;
         // Model the Samsung cancel wedge (#18): when armed via
         // `force_cancel_wedge`, report `DeviceReset` (one-shot), as the real USB
         // transport does after detecting the wedge and resetting the device.
@@ -347,6 +394,8 @@ impl Transport for VirtualTransport {
     }
 }
 
+#[cfg(test)]
+mod late_answer_tests;
 #[cfg(test)]
 mod paced_upload_tests;
 

@@ -839,6 +839,18 @@ impl Transport for NusbTransport {
     }
 
     async fn receive_bulk(&self, max_size: usize) -> Result<Vec<u8>, crate::PtpError> {
+        self.receive_bulk_within(max_size, self.timeout).await
+    }
+
+    fn bulk_timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    async fn receive_bulk_within(
+        &self,
+        max_size: usize,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, crate::PtpError> {
         let mut ep = self.bulk_in.lock().await;
 
         // If there's no pending transfer from a previous timed-out call,
@@ -861,7 +873,7 @@ impl Transport for NusbTransport {
         let completed = {
             let selected = futures::future::select(
                 Box::pin(ep.next_complete()),
-                Box::pin(Delay::new(self.timeout)),
+                Box::pin(Delay::new(timeout)),
             )
             .await;
             match selected {

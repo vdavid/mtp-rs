@@ -941,7 +941,8 @@ impl MtpDeviceBuilder {
             ));
         }
 
-        let transport = crate::transport::virtual_device::VirtualTransport::new(config);
+        let transport = crate::transport::virtual_device::VirtualTransport::new(config)
+            .with_bulk_timeout(self.timeout);
         let transport: Arc<dyn Transport> = Arc::new(transport);
 
         let session = Arc::new(self.open_ptp_session(transport.clone()).await?);

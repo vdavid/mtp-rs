@@ -133,6 +133,9 @@ pub(super) struct VirtualDeviceState {
     /// Wedged: every command goes unanswered and every read times out, the way a phone that
     /// read a data phase as commands stops answering until a replug.
     pub(super) wedged: bool,
+    /// When the answer at the front of `response_queue` may go out: set when a `SendObject` with
+    /// data is answered while `config.send_object_answer_delay` is non-zero.
+    pub(super) answer_held_until: Option<std::time::Instant>,
 }
 
 /// Maximum number of entries in a device's dropped-paths ring (what
@@ -192,6 +195,7 @@ impl VirtualDeviceState {
             ghosts: std::collections::HashSet::new(),
             refused_data_unread: false,
             wedged: false,
+            answer_held_until: None,
         }
     }
 

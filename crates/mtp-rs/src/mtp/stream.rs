@@ -704,6 +704,7 @@ mod tests {
             _info: crate::mtp::object::NewObjectInfo,
             _data: crate::mtp::backend::UploadStream<'_>,
             _progress: Option<crate::mtp::backend::ProgressFn<'_>>,
+            _stop: Option<crate::CancelToken>,
         ) -> Result<ObjectHandle, crate::mtp::UploadError> {
             unimplemented!()
         }

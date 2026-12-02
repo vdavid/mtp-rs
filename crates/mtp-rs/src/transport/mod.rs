@@ -57,6 +57,31 @@ pub trait Transport: Send + Sync {
     /// `max_size` is the maximum bytes to receive in one call.
     async fn receive_bulk(&self, max_size: usize) -> Result<Vec<u8>, crate::PtpError>;
 
+    /// [`receive_bulk`](Self::receive_bulk), waiting at most `timeout` instead of the transport's
+    /// own [`bulk_timeout`](Self::bulk_timeout).
+    ///
+    /// A `Timeout` must lose nothing: a transfer still in flight stays in flight, so the next call
+    /// gets its data. That's what lets the session wait for a late answer in short steps and check
+    /// for a cancel between them.
+    ///
+    /// The default implementation ignores `timeout` and calls `receive_bulk`.
+    async fn receive_bulk_within(
+        &self,
+        max_size: usize,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, crate::PtpError> {
+        let _ = timeout;
+        self.receive_bulk(max_size).await
+    }
+
+    /// How long one bulk transfer may take before it times out: the base the session scales its
+    /// wait for an answer after a data phase from.
+    ///
+    /// The default is 30 seconds, the USB transport's default.
+    fn bulk_timeout(&self) -> Duration {
+        Duration::from_secs(30)
+    }
+
     /// Receive event data from the interrupt IN endpoint.
     ///
     /// This may block until an event is available.

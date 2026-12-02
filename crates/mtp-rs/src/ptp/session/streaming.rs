@@ -9,6 +9,7 @@ use crate::ptp::{
     ObjectInfo, OperationCode, ResponseCode, ResponseContainer, StorageId,
 };
 use crate::transport::Transport;
+use crate::CancelToken;
 use crate::PtpError as Error;
 use bytes::{Buf, Bytes, BytesMut};
 use futures::lock::OwnedMutexGuard;
@@ -17,8 +18,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{
-    is_stale_reply, may_skip_stale_reply, transaction_mismatch, PtpSession, RecoveryState,
-    TransactionScope, HEADER_SIZE,
+    answer_deadline, is_stale_reply, may_skip_stale_reply, transaction_mismatch, AnswerWait,
+    PtpSession, RecoveryState, TransactionScope, HEADER_SIZE,
 };
 
 /// What [`ReceiveStream::consume_container_header`] found at the front of the buffer.
@@ -180,18 +181,24 @@ impl PtpSession {
         S: Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
     {
         let _guard = self.operation_lock.lock().await;
-        self.execute_with_send_stream_locked(operation, params, total_size, data)
+        self.execute_with_send_stream_locked(operation, params, total_size, data, None)
             .await
     }
 
     /// [`execute_with_send_stream`](Self::execute_with_send_stream) for a caller that already
     /// holds `operation_lock`.
+    ///
+    /// Once the data is out, the device gets [`answer_deadline`] to answer, so a device that
+    /// stores a big file before answering isn't cut off at the transport's timeout. `cancel` ends
+    /// that wait early: the transaction is then cancelled at once (the device's way, see
+    /// [`recover_if_needed`](Self::recover_if_needed)) and the call returns `Cancelled`.
     pub(crate) async fn execute_with_send_stream_locked<S>(
         &self,
         operation: OperationCode,
         params: &[u32],
         total_size: u64,
         mut data: S,
+        cancel: Option<&CancelToken>,
     ) -> Result<ResponseContainer, Error>
     where
         S: Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
@@ -266,7 +273,30 @@ impl PtpSession {
         }
         scope.set_sending(false);
 
-        let response = self.receive_response(tx_id, operation).await?;
+        let wait = AnswerWait {
+            deadline: answer_deadline(self.transport.bulk_timeout(), total_size),
+            cancel,
+        };
+        let response = match self
+            .receive_response_waiting(tx_id, operation, Some(wait))
+            .await
+        {
+            Ok(response) => response,
+            Err(Error::Cancelled) => {
+                // The device is healthy and still storing the file: end the transaction now (a
+                // CLASS_CANCEL off Android, a drain that takes the answer on it), so it isn't
+                // left to whatever operation comes next.
+                drop(scope);
+                if let Err(recovery) = self.recover_if_needed().await {
+                    diag_debug!(
+                        "execute_with_send_stream: ending the cancelled wait failed: {:?}",
+                        recovery
+                    );
+                }
+                return Err(Error::Cancelled);
+            }
+            Err(e) => return Err(e),
+        };
 
         scope.disarm();
         Ok(response)
@@ -317,6 +347,9 @@ impl PtpSession {
     /// `NoValidObjectInfo` without reading its data phase: on a Pixel that wedged MTP until a
     /// replug (#62). Returns the new object's handle; on failure, the handle too when the info
     /// phase had already created the object.
+    ///
+    /// `cancel` ends the wait for the device's answer after the last byte (see
+    /// [`execute_with_send_stream_locked`](Self::execute_with_send_stream_locked)).
     pub(crate) async fn send_object_with_info<S>(
         &self,
         storage_id: StorageId,
@@ -324,6 +357,7 @@ impl PtpSession {
         info: &ObjectInfo,
         total_size: u64,
         data: S,
+        cancel: Option<&CancelToken>,
     ) -> Result<ObjectHandle, (Option<ObjectHandle>, Error)>
     where
         S: Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
@@ -334,7 +368,13 @@ impl PtpSession {
             .await
             .map_err(|e| (None, e))?;
         let response = self
-            .execute_with_send_stream_locked(OperationCode::SendObject, &[], total_size, data)
+            .execute_with_send_stream_locked(
+                OperationCode::SendObject,
+                &[],
+                total_size,
+                data,
+                cancel,
+            )
             .await
             .map_err(|e| (Some(handle), e))?;
         Self::check_response(&response, OperationCode::SendObject)
@@ -372,6 +412,7 @@ impl PtpSession {
                 &[],
                 0,
                 futures::stream::empty::<Result<Bytes, std::io::Error>>(),
+                None,
             )
             .await
             .map_err(|e| (Some(handle), e))?;

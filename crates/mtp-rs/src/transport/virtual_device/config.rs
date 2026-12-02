@@ -181,6 +181,14 @@ pub struct VirtualDeviceConfig {
     /// that drops dates gets windows for dated uploads too, since holding the upload open buys
     /// it nothing.
     pub keeps_upload_dates: bool,
+    /// How long the device takes to answer a `SendObject` after its last byte arrived, the way a
+    /// device that commits a big file to slow storage does (a Garmin GPS unit sat on a 3.6 GB
+    /// file for longer than the 30 s bulk timeout). The bytes are on disk at once; only the
+    /// answer waits, and a host that cancels in the meantime ends the transaction as usual.
+    /// Applies to a `SendObject` with data only, so a windowed upload's empty one answers at
+    /// once. Each wait for the answer lasts at most the `MtpDeviceBuilder::timeout` the device
+    /// was opened with, like a USB read. Defaults to zero.
+    pub send_object_answer_delay: Duration,
 }
 
 /// A ready-to-extend starting point: an obviously-fake identity plus the
@@ -220,6 +228,7 @@ impl Default for VirtualDeviceConfig {
             android: true,
             supports_edit_objects: true,
             keeps_upload_dates: true,
+            send_object_answer_delay: Duration::ZERO,
         }
     }
 }
@@ -267,5 +276,6 @@ mod tests {
         assert!(config.android);
         assert!(config.supports_edit_objects);
         assert!(config.keeps_upload_dates);
+        assert_eq!(config.send_object_answer_delay, Duration::ZERO);
     }
 }
