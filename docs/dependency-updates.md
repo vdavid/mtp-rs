@@ -117,15 +117,13 @@ job checks the consumer's view independently.
   surface and stability).
 - **`windows` and `windows-core`**: the WPD backend. CI on `windows-latest` compiles and runs the conformance harness
   but has no device, so verify against a phone on Windows before merging.
-  - **The 0.100 line**: windows-rs published `windows-core` 0.100.0 on 2026-09-03 but held back `windows` 0.100 while
-    they test new metadata ([announcement](https://github.com/microsoft/windows-rs/issues/4867)). It still wasn't on
-    crates.io on 2026-09-13. Until it is, stay on `=0.62.2`.
-  - **Moving to 0.100 is a migration**: Win32 bindings are now generated from the Windows SDK headers, so Cargo
-    features, imports, signatures (raw `HRESULT`s, pointer/count parameters), enum and ownership types, and module
-    grouping (by header name) can all change. Its MSRV is 1.95, above ours.
-  - **Worth weighing at that point**: windows-rs recommends that libraries skip the `windows` umbrella crate and
-    generate only the APIs they use with `windows-bindgen`. That means fewer dependencies and less version churn for
-    downstream consumers such as Cmdr.
+  - **0.62 → 0.101 needed no code change**: only `windows-core` moving with it (verified with `cargo check` and the
+    CI clippy lanes cross-targeting `x86_64-pc-windows-msvc`, 2026-12-07). windows-rs skipped a `windows` 0.100 (only
+    `windows-core` 0.100.0 shipped, with MSRV 1.95); 0.101 is back to MSRV 1.85, under ours. Its bindings come from
+    the Windows SDK headers now, so a later bump can still move features, imports, signatures, and module grouping.
+  - **Worth weighing**: windows-rs recommends that libraries skip the `windows` umbrella crate and generate only the
+    APIs they use with `windows-bindgen`. That means fewer dependencies and less version churn for downstream
+    consumers such as Cmdr.
 - **`notify`** (optional, `virtual-device` only): a range across majors, `>=8, <10`, since no public type names it and
   our code builds unchanged against both. 9 needs Rust 1.91, so MSRV consumers resolve 8 and the committed `Cargo.lock`
   holds 9 (verified with `just msrv` on 1.90 and the `fs_watcher` tests on stable against 8.2.2 and 9.0.0, 2026-12-02).
@@ -147,4 +145,3 @@ A deliberate, consumer-visible change. Touch every one of these in the same comm
 - `README.md` and `crates/mtp-rs/README.md`: the MSRV badge and the MSRV paragraph.
 - `CONTRIBUTING.md`: the MSRV section and the "Submitting changes" step.
 - `CHANGELOG.md`: a **Changed** entry ("The MSRV is now Rust B (was A)"), and a minor version bump at release.
-- This doc: the `windows` 0.100 note, if the new MSRV reaches 1.95.

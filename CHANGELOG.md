@@ -14,6 +14,10 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+### Changed
+
+- **[lib] The Windows WPD backend now builds on `windows` and `windows-core` 0.101 (was 0.62.2).** Both stay pinned to an exact version. No API change.
+
 ## [0.41.0] - 2026-12-02
 
 Library `0.41.0` and CLI `0.12.3`. `ptp::PtpDevice` can find and open devices with non-standard USB descriptors on the stable API, through a new builder that replaces its `_with_timeout` opens. New API only, no breaking change (`just semver` clean), but as a 0.x minor it needs a `0.41` requirement.
