@@ -874,6 +874,19 @@ device look disconnected.
   read one 512-byte chunk of the object as its reply and failed, until a replug (POCO X7 Pro
   on Linux, a process killed 50 ms into a 4 MB window, #43). Don't answer this with the SIC
   device reset: on a Pixel it kills MTP until a replug.
+- **A dead host process's half-sent upload is answered at open, then `OpenSession` goes out
+  again** (#95). When a process dies while upload data goes out, Android keeps reading bulk OUT
+  as file data, so the next process's `OpenSession` arrives as the data's short end: the phone
+  drops the file and answers the dead `SendObject` with `GeneralError` under *its* transaction
+  ID, and never answers our command. `send_open_session` takes a refusal whose ID isn't 0 (the
+  session-less ID `OpenSession` uses) as that, and sends `OpenSession` once more. An OK or
+  `SessionAlreadyOpen` with an odd ID still counts as an answer. Before this, the first open after
+  the kill failed with `GeneralError` and the second worked. **Hardware-verified on a Pixel 9 Pro
+  XL** (macOS/nusb, 2026-12-08, `mtp-rs put` of 1 GiB killed with SIGKILL 3 s in, 3 of 3: the first
+  open works, the log shows the retry, no file left). A killed *windowed* upload opened fine
+  without it (it leaves the acknowledged prefix and an open edit, since nobody is left to clean
+  up). One full wedge that needed a replug (a windowed upload hit a 1 s bulk timeout mid-write,
+  then the process exited) didn't reproduce in a second run; #95 has the details.
 - Tested against the mock with a controllable mid-receive suspension
   (`MockTransport::block_receive`) in `ptp/session/mod.rs`
   (`abandoned_receive_*`). The mock's `cancel_transfer` drains its queued

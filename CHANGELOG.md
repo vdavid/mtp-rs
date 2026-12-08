@@ -14,6 +14,10 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+### Fixed
+
+- **[lib] Opening an Android phone right after another process died mid-upload no longer fails** (#95). The phone was still waiting for the rest of the upload, took the new `OpenSession` as its end, and answered the dead upload with `GeneralError` instead, so the open failed (the next one worked). The open now sees that the answer belongs to another transaction and asks again. Seen with `mtp-rs put` killed mid-upload on a Pixel 9 Pro XL: fixed 3 of 3.
+
 ## [0.42.0] - 2026-12-08
 
 Library `0.42.0` and CLI `0.13.0`. Copies, moves, and deletes the device takes minutes to finish now complete, with `MtpDeviceBuilder::answer_wait` to set a deadline, and uploads wait for a slow device's final answer. New API only, no breaking change (`just semver` clean), but as a 0.x minor it needs a `0.42` requirement. In the CLI, `cp`, `mv`, `rm`, and `put` wait for a slow device the same way.

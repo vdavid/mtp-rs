@@ -574,11 +574,31 @@ impl PtpSession {
     /// waits behind it (#43). Drain the pipe, which also takes the dead transaction's reply and
     /// the reply to this command, then ask once more. Without this, every later process reads
     /// one more chunk of the object as its reply and fails, until a replug.
+    ///
+    /// A refusal carrying another transaction's ID is the other direction (#95): a process died
+    /// while an upload's data was going out, the phone took this command as the short end of that
+    /// data, and answered the dead `SendObject` instead (AOSP's "unexpected short packet": it
+    /// drops the file and answers `GeneralError`). Nothing answers this command, so send it again.
+    /// Only a refusal: an OK or `SessionAlreadyOpen` with an odd ID is a quirky but working answer.
     async fn send_open_session(
         transport: &Arc<dyn Transport>,
         session_id: u32,
     ) -> Result<ResponseContainer, Error> {
         match Self::send_open_session_once(transport, session_id).await {
+            Ok(response)
+                if response.transaction_id != TransactionId::SESSION_LESS.0
+                    && !matches!(
+                        response.code,
+                        ResponseCode::Ok | ResponseCode::SessionAlreadyOpen
+                    ) =>
+            {
+                diag_debug!(
+                    "open: got {:?} for txn={}, a dead process's upload; sending OpenSession again",
+                    response.code,
+                    response.transaction_id
+                );
+                Self::send_open_session_once(transport, session_id).await
+            }
             Err(Error::InvalidData { message }) => {
                 diag_debug!(
                     "open: OpenSession reply is not a response ({}); draining a dead \
@@ -1904,6 +1924,45 @@ mod tests {
             "{result:?}"
         );
         assert_eq!(mock.drain_calls(), 1, "drains once, not in a loop");
+    }
+
+    /// #95: a host process died while an upload's data was going out, and the phone kept
+    /// reading bulk OUT as file data. The next process's OpenSession went in as that data's
+    /// short end, so the phone answered the dead `SendObject` (`GeneralError`, its transaction
+    /// ID) and never our command. The open failed with `GeneralError`; the one after it worked
+    /// (Pixel 9 Pro XL, macOS/nusb, 2026-12-08, `mtp-rs put` killed mid-upload).
+    #[tokio::test]
+    async fn open_retries_once_after_a_dead_process_upload_answers_instead() {
+        let (transport, mock) = mock_transport();
+        // The dead process's SendObject, answered when our OpenSession ended its data.
+        mock.queue_response(response_with_params(57, ResponseCode::GeneralError, &[]));
+        mock.queue_response(ok_response(0)); // the OpenSession we send again
+
+        let session = PtpSession::open(transport, 1).await.unwrap();
+
+        assert_eq!(session.session_id(), SessionId(1));
+        assert_eq!(mock.drain_calls(), 0);
+        mock.verify().unwrap();
+    }
+
+    /// A refusal of our own OpenSession (transaction ID 0) is final: no second try.
+    #[tokio::test]
+    async fn open_refused_with_its_own_transaction_id_fails_at_once() {
+        let (transport, mock) = mock_transport();
+        mock.queue_response(response_with_params(0, ResponseCode::GeneralError, &[]));
+
+        let result = PtpSession::open(transport, 1).await.map(|_| ());
+
+        assert!(
+            matches!(
+                result,
+                Err(Error::Protocol {
+                    code: ResponseCode::GeneralError,
+                    operation: OperationCode::OpenSession,
+                })
+            ),
+            "{result:?}"
+        );
     }
 
     #[tokio::test]
