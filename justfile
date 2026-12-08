@@ -186,28 +186,9 @@ semver:
     @cargo semver-checks --package mtp-rs --default-features
     @echo "[+] Semver check passed"
 
-# Keep the agent docs lean: AGENTS.md loads in every agent session and subagent, and a
-# CLAUDE.md loads whenever an agent works in its directory. Depth goes in DETAILS.md
-# (AGENTS.md § Docs). Lower a cap when the docs shrink; raising one needs a reason.
+# Keep AGENTS.md and every CLAUDE.md under their word caps (scripts/docs-budget.sh, also run by CI)
 docs-budget:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "[*] Checking agent doc sizes..."
-    fail=0
-    words=$(wc -w < AGENTS.md | tr -d ' ')
-    if [ "$words" -gt 1200 ]; then
-        echo "[!] AGENTS.md has $words words (cap 1,200). Move depth to a DETAILS.md or docs/ and add a router line."
-        fail=1
-    fi
-    while IFS= read -r f; do
-        w=$(wc -w < "$f" | tr -d ' ')
-        if [ "$w" -gt 600 ]; then
-            echo "[!] $f has $w words (cap 600, aim 300–400). Move depth to its DETAILS.md."
-            fail=1
-        fi
-    done < <(find crates -name CLAUDE.md -not -path '*/target/*')
-    [ "$fail" -eq 0 ] && echo "[+] Agent docs within budget"
-    exit "$fail"
+    @bash scripts/docs-budget.sh
 
 # ==============================================================================
 # Composite Commands

@@ -10,6 +10,17 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  docs-budget:
+    name: Agent docs budget
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # Same as `just docs-budget`: AGENTS.md and every CLAUDE.md stay under their word caps.
+      - name: Check agent doc sizes
+        run: bash scripts/docs-budget.sh
+
   check:
     name: Check (${{ matrix.os }}, rust ${{ matrix.rust }})
     runs-on: ${{ matrix.os }}
