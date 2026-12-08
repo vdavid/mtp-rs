@@ -14,6 +14,10 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-08
+
+Library `0.42.0` and CLI `0.13.0`. Copies, moves, and deletes the device takes minutes to finish now complete, with `MtpDeviceBuilder::answer_wait` to set a deadline, and uploads wait for a slow device's final answer. New API only, no breaking change (`just semver` clean), but as a 0.x minor it needs a `0.42` requirement. In the CLI, `cp`, `mv`, `rm`, and `put` wait for a slow device the same way.
+
 ### Added
 
 - **[lib] Copies, moves, and deletes that the device takes minutes to finish now complete, and you pick how long to wait with `MtpDeviceBuilder::answer_wait`** (#79). An Android phone copies a whole file or folder before it answers: a 6 GB copy took about 62 s and 2 GB to an SD card about 115 s, and mtp-rs gave up at its 30 s timeout. `AnswerWait::WhileConnected` (the default) waits until the device answers or goes away, `AnswerWait::Within(d)` sets a deadline, and `AnswerWait::ScaledBySize` is the earlier upload rule. Past a deadline, a copy, move, or delete fails with the new `Error::NoAnswer` (an upload with `NoAnswerAfterData`, as before), and neither is retryable. Nothing can stop a copy on a phone, so when a wait ends early (a deadline, or the app dropping the call), the next operation on an Android device first waits for that answer, where it used to send its command behind the copy and time out. New `VirtualDeviceConfig::long_operation_answer_delay` models the slow answer.
