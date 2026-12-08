@@ -75,7 +75,7 @@ pub(crate) use pack::{
 pub(crate) use pack::{pack_u16_array, pack_u32_array};
 pub use pack::{DateTime, UtcOffset, MAX_STRING_UNITS};
 pub use session::{receive_stream_to_stream, PtpSession, ReceiveStream};
-pub(crate) use session::{CallGuard, ANSWER_POLL};
+pub(crate) use session::{AnswerPolicy, CallGuard, ANSWER_POLL};
 pub use types::{
     AccessCapability, AssociationType, DeviceInfo, DevicePropDesc, FilesystemType, ObjectInfo,
     ObjectPropListElement, PropertyFormType, PropertyRange, PropertyValue, ProtectionStatus,

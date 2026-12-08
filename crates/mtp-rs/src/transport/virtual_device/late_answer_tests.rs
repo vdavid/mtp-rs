@@ -1,12 +1,13 @@
 //! A device that answers `SendObject` long after the last byte, the way a Garmin GPS unit did
-//! with a 3.6 GB file (Cmdr report ERR-K5BBD): the host waits for the answer for a time scaled
-//! to the file's size, past its bulk timeout, and a cancel still ends the wait.
+//! with a 3.6 GB file (Cmdr report ERR-K5BBD): the host waits for the answer past its bulk
+//! timeout (while connected by default, or as `AnswerWait` says), and a cancel still ends the
+//! wait.
 //!
 //! Modeled with `VirtualDeviceConfig::send_object_answer_delay` and a short
 //! `MtpDeviceBuilder::timeout`, so the tests take a second or two, not minutes.
 
 use super::config::{VirtualDeviceConfig, VirtualStorageConfig};
-use crate::mtp::{MtpDevice, NewObjectInfo, Storage, UploadPacing};
+use crate::mtp::{AnswerWait, MtpDevice, NewObjectInfo, Storage, UploadPacing};
 use crate::virtual_device::virtual_device_wedged;
 use crate::Error;
 use bytes::Bytes;
@@ -35,8 +36,17 @@ fn gps_unit(dir: &Path, serial: &str, answer_delay: Duration) -> VirtualDeviceCo
 }
 
 async fn open(config: VirtualDeviceConfig, bulk_timeout: Duration) -> (MtpDevice, Storage) {
+    open_waiting(config, bulk_timeout, AnswerWait::default()).await
+}
+
+async fn open_waiting(
+    config: VirtualDeviceConfig,
+    bulk_timeout: Duration,
+    wait: AnswerWait,
+) -> (MtpDevice, Storage) {
     let device = MtpDevice::builder()
         .timeout(bulk_timeout)
+        .answer_wait(wait)
         .open_virtual(config)
         .await
         .unwrap();
@@ -88,7 +98,8 @@ async fn a_device_that_never_answers_ends_with_no_answer_after_data_at_the_size_
     let serial = "late-answer-timeout";
     // 1 MiB buys 250 ms over the 100 ms base, far short of the device's 30 s.
     let config = gps_unit(dir.path(), serial, Duration::from_secs(30));
-    let (_device, storage) = open(config, Duration::from_millis(100)).await;
+    let (_device, storage) =
+        open_waiting(config, Duration::from_millis(100), AnswerWait::ScaledBySize).await;
     let data = pattern(MIB);
 
     let started = Instant::now();

@@ -189,6 +189,12 @@ pub struct VirtualDeviceConfig {
     /// once. Each wait for the answer lasts at most the `MtpDeviceBuilder::timeout` the device
     /// was opened with, like a USB read. Defaults to zero.
     pub send_object_answer_delay: Duration,
+    /// How long the device takes to answer a `CopyObject`, `MoveObject`, or `DeleteObject`, the
+    /// way an Android phone carries out a whole 6 GB copy or a folder's tree before it answers
+    /// (#79). The work is done at once; only the answer waits, and every read waits behind it,
+    /// as a phone busy copying reads no new command. In Android mode a cancel's drain can't take
+    /// an answer that isn't sent yet, so it stays owed. Defaults to zero.
+    pub long_operation_answer_delay: Duration,
 }
 
 /// A ready-to-extend starting point: an obviously-fake identity plus the
@@ -229,6 +235,7 @@ impl Default for VirtualDeviceConfig {
             supports_edit_objects: true,
             keeps_upload_dates: true,
             send_object_answer_delay: Duration::ZERO,
+            long_operation_answer_delay: Duration::ZERO,
         }
     }
 }
@@ -277,5 +284,6 @@ mod tests {
         assert!(config.supports_edit_objects);
         assert!(config.keeps_upload_dates);
         assert_eq!(config.send_object_answer_delay, Duration::ZERO);
+        assert_eq!(config.long_operation_answer_delay, Duration::ZERO);
     }
 }

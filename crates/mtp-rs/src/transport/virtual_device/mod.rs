@@ -242,6 +242,16 @@ impl Transport for VirtualTransport {
                     });
                 } else {
                     handlers::dispatch(&mut state, code, tx_id, &params, None);
+                    let delay = state.config.long_operation_answer_delay;
+                    if matches!(
+                        op,
+                        crate::ptp::OperationCode::CopyObject
+                            | crate::ptp::OperationCode::MoveObject
+                            | crate::ptp::OperationCode::DeleteObject
+                    ) && !delay.is_zero()
+                    {
+                        state.answer_held_until = Some(std::time::Instant::now() + delay);
+                    }
                 }
             }
             CONTAINER_TYPE_DATA => {
@@ -365,6 +375,16 @@ impl Transport for VirtualTransport {
     ) -> Result<(), crate::PtpError> {
         // Virtual device has no USB pipe to drain, so just clear any pending state.
         let mut state = self.state.lock().unwrap();
+        // On Android the drain only reads bulk IN, and a phone still copying hasn't sent its
+        // answer: the drain idles out, and the answer comes later, ahead of the next one (#79).
+        let drain_only = self.drain_on_cancel.load(Ordering::SeqCst);
+        if drain_only
+            && state
+                .answer_held_until
+                .is_some_and(|due| due > std::time::Instant::now())
+        {
+            return Ok(());
+        }
         // A CLASS_CANCEL ends an open data phase. On Android no CLASS_CANCEL goes out (#54), only
         // a drain of bulk IN, so the device keeps reading bulk OUT as data.
         if !self.drain_on_cancel.load(Ordering::SeqCst) {
@@ -396,6 +416,9 @@ impl Transport for VirtualTransport {
 
 #[cfg(test)]
 mod late_answer_tests;
+
+#[cfg(test)]
+mod long_operation_tests;
 #[cfg(test)]
 mod paced_upload_tests;
 

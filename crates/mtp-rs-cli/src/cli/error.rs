@@ -85,6 +85,10 @@ impl CliError {
                         "{context}: the device took all the data but didn't confirm it stored it"
                     ),
                 ),
+                Error::NoAnswer => Self::new(
+                    CliErrorKind::Transfer,
+                    format!("{context}: the device took the command but didn't answer in time"),
+                ),
                 Error::Busy => Self::new(
                     CliErrorKind::Transfer,
                     format!("{context}: device busy, try again"),

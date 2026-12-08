@@ -6,8 +6,8 @@
 
 use mtp_rs::ptp::{self, PtpDevice, PtpDeviceBuilder, PtpError};
 use mtp_rs::{
-    Backend, ByteRange, CancelToken, DateTime, DeviceEvent, DownloadPacing, Error, FileUpload,
-    HotplugEvent, ListingItem, MtpDevice, MtpDeviceInfo, MtpMatchReason, NewObjectInfo,
+    AnswerWait, Backend, ByteRange, CancelToken, DateTime, DeviceEvent, DownloadPacing, Error,
+    FileUpload, HotplugEvent, ListingItem, MtpDevice, MtpDeviceInfo, MtpMatchReason, NewObjectInfo,
     ObjectFormat, ObjectHandle, ObjectInfo, StorageId, UploadPacing, UsbSpeed, UtcOffset,
     DEFAULT_MAX_CANCEL_DELAY, DEFAULT_UPLOAD_WINDOW_TIME,
 };
@@ -82,9 +82,19 @@ fn id_newtypes_and_input_enums_are_buildable() {
         UploadPacing::KeepDates(DEFAULT_UPLOAD_WINDOW_TIME)
     );
 
+    let answer_waits = [
+        AnswerWait::WhileConnected,
+        AnswerWait::Within(std::time::Duration::from_secs(600)),
+        AnswerWait::ScaledBySize,
+    ];
+    assert_eq!(answer_waits.len(), 3);
+    // No deadline: a phone copying 6 GB answers when it's done (#79).
+    assert_eq!(AnswerWait::default(), AnswerWait::WhileConnected);
+
     let _ = MtpDevice::builder()
         .backend(Backend::Usb)
-        .upload_pacing(UploadPacing::MaxWindowTime(DEFAULT_UPLOAD_WINDOW_TIME));
+        .upload_pacing(UploadPacing::MaxWindowTime(DEFAULT_UPLOAD_WINDOW_TIME))
+        .answer_wait(AnswerWait::Within(std::time::Duration::from_secs(600)));
 
     // The step-by-step upload, used the way a consumer with its own device lock would.
     let _drive = |storage: mtp_rs::Storage, chunk: bytes::Bytes| async move {

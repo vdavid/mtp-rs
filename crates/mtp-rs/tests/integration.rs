@@ -2887,4 +2887,105 @@ mod destructive {
         );
         assert!(failure.is_none(), "{failure:?}");
     }
+
+    /// A copy on the device that outlasts the bulk timeout completes, and the call after a
+    /// dropped one waits for its answer instead of timing out behind it (#79).
+    ///
+    /// Android runs a whole copy inside the transaction. Rather than a copy past 30 s (many
+    /// GB), run it with a short bulk timeout, which a 1 GiB copy outlasts on a phone:
+    ///
+    /// ```sh
+    /// MTP_TEST_LONG_COPY=1 MTP_TEST_TIMEOUT_SECS=1 cargo test -p mtp-rs --test integration \
+    ///     long_copy -- --ignored --nocapture
+    /// ```
+    ///
+    /// Writes the file three times over (`MTP_TEST_LONG_COPY_SIZE` bytes, 1 GiB by default), and
+    /// deletes it all at the end.
+    #[tokio::test]
+    #[ignore]
+    #[serial]
+    async fn test_long_copy_outlasting_the_bulk_timeout() {
+        if !env_enabled("MTP_TEST_LONG_COPY") {
+            tlog!("SKIPPING: set MTP_TEST_LONG_COPY=1 (writes 3x MTP_TEST_LONG_COPY_SIZE bytes)");
+            return;
+        }
+        let size = std::env::var("MTP_TEST_LONG_COPY_SIZE")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&s| s > 0)
+            .unwrap_or(1024 * 1024 * 1024);
+        let Some((_device, storage, folder)) = setup_with_writable_folder().await else {
+            return;
+        };
+        let tag = std::process::id();
+        let source = PatternStream {
+            offset: 0,
+            total: size,
+            chunk_size: 1024 * 1024,
+        };
+        let file = storage
+            .upload(
+                Some(folder),
+                NewObjectInfo::file(format!("mtp-rs-long-copy-{tag}.bin"), size),
+                source,
+            )
+            .await
+            .expect("upload the file to copy");
+        let first = storage
+            .create_folder(Some(folder), &format!("mtp-rs-long-copy-a-{tag}"))
+            .await
+            .expect("create the first destination");
+        let second = storage
+            .create_folder(Some(folder), &format!("mtp-rs-long-copy-b-{tag}"))
+            .await
+            .expect("create the second destination");
+
+        let outcome = async {
+            let started = Instant::now();
+            let copy = storage.copy_object(file, first, None).await;
+            tlog!(
+                "Copy took {:.2} s (bulk timeout {:.0} s): {:?}",
+                started.elapsed().as_secs_f64(),
+                crate::test_timeout().as_secs_f64(),
+                copy
+            );
+            copy.expect("a copy past the bulk timeout completes");
+            if started.elapsed() <= crate::test_timeout() {
+                tlog!("WARNING: the copy beat the bulk timeout, so this run proves little");
+            }
+
+            let started = Instant::now();
+            let dropped = tokio::time::timeout(
+                std::time::Duration::from_millis(300),
+                storage.copy_object(file, second, None),
+            )
+            .await;
+            assert!(dropped.is_err(), "the second copy answered within 300 ms");
+            let listed = storage
+                .list_objects(Some(second))
+                .await
+                .expect("the listing after a dropped copy waits for it, then runs");
+            tlog!(
+                "Listing after the dropped copy returned in {:.2} s with {} object(s)",
+                started.elapsed().as_secs_f64(),
+                listed.len()
+            );
+            assert_eq!(listed.len(), 1, "the phone finished the dropped copy");
+            storage
+                .list_objects(Some(folder))
+                .await
+                .expect("the session is in step");
+        };
+        // Catch a panic so the cleanup below still runs.
+        let outcome = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(outcome)).await;
+
+        for handle in [first, second, file] {
+            if let Err(e) = storage.delete(handle).await {
+                tlog!("Cleanup: deleting {:?} failed: {e}", handle);
+            }
+        }
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
+    }
 }

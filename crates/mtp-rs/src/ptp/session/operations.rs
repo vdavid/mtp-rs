@@ -303,16 +303,24 @@ impl PtpSession {
     }
 
     /// Deletes an object from the device.
+    ///
+    /// Waits for the answer up to the transport's timeout. A device deletes a folder's whole
+    /// tree before it answers, so a big one can take longer: an `MtpDevice` waits as long as
+    /// its `MtpDeviceBuilder::answer_wait` says.
     pub async fn delete_object(&self, handle: ObjectHandle) -> Result<(), Error> {
         // Param2 is format code, 0 means any format
         let response = self
-            .execute(OperationCode::DeleteObject, &[handle.0, 0])
+            .execute_long(OperationCode::DeleteObject, &[handle.0, 0])
             .await?;
         Self::check_response(&response, OperationCode::DeleteObject)?;
         Ok(())
     }
 
     /// Moves an object to a different location.
+    ///
+    /// Waits for the answer up to the transport's timeout. A move to another storage is a copy
+    /// the device finishes before it answers, so it can take longer: an `MtpDevice` waits as
+    /// long as its `MtpDeviceBuilder::answer_wait` says.
     pub async fn move_object(
         &self,
         handle: ObjectHandle,
@@ -320,7 +328,7 @@ impl PtpSession {
         parent: ObjectHandle,
     ) -> Result<(), Error> {
         let response = self
-            .execute(
+            .execute_long(
                 OperationCode::MoveObject,
                 &[handle.0, storage_id.0, parent.0],
             )
@@ -331,6 +339,10 @@ impl PtpSession {
 
     /// Copies an object to a new location.
     /// Returns the handle of the newly created copy.
+    ///
+    /// Waits for the answer up to the transport's timeout. The device copies the whole file or
+    /// folder before it answers, so a big one can take longer: an `MtpDevice` waits as long as
+    /// its `MtpDeviceBuilder::answer_wait` says.
     pub async fn copy_object(
         &self,
         handle: ObjectHandle,
@@ -338,7 +350,7 @@ impl PtpSession {
         parent: ObjectHandle,
     ) -> Result<ObjectHandle, Error> {
         let response = self
-            .execute(
+            .execute_long(
                 OperationCode::CopyObject,
                 &[handle.0, storage_id.0, parent.0],
             )

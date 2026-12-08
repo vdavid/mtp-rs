@@ -19,7 +19,7 @@ use crate::CancelToken;
 use crate::PtpError as Error;
 pub(crate) use lock::CallGuard;
 use lock::OperationLock;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -49,13 +49,48 @@ pub(crate) fn answer_deadline(bulk_timeout: Duration, data_len: u64) -> Duration
     bulk_timeout.saturating_add(Duration::from_millis(store_ms))
 }
 
+/// How long a session waits for an answer the device gives only once it's done: after an
+/// upload's data, and for a copy, move, or delete it carries out on its side. The neutral
+/// `mtp::AnswerWait` maps onto this; `ptp` can't name the `mtp` type.
+///
+/// No progress shows on the wire during such a wait: the bulk pipe is silent until the answer,
+/// and an Android phone's MTP server, busy in the copy, doesn't even serve control requests
+/// (AOSP `MtpFfsHandle` reads them only in its I/O wait). So the only signals are the answer and
+/// a disconnect (#79).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AnswerPolicy {
+    /// No deadline: the wait ends on the answer, a disconnect, or the caller dropping it.
+    WhileConnected,
+    /// At most this long, from the command (or, after a data phase, from its last byte).
+    Within(Duration),
+    /// After a data phase, [`answer_deadline`] for its size. Without one, no deadline.
+    ScaledBySize,
+    /// A plain `ptp::` session: [`answer_deadline`] after a data phase, the transport's timeout
+    /// otherwise, and an abandoned wait recovers by draining the pipe, as before #79.
+    PtpDefault,
+}
+
 /// How long [`PtpSession::receive_response_waiting`] waits for an answer, and what stops it.
 #[derive(Clone, Copy)]
-pub(crate) struct AnswerWait<'a> {
-    /// The whole wait, from the first read.
-    pub(crate) deadline: Duration,
+pub(crate) struct LateAnswer<'a> {
+    /// The whole wait, from the first read. `None` waits until the answer or a disconnect.
+    pub(crate) deadline: Option<Duration>,
     /// Ends the wait early with `Cancelled`, checked every [`ANSWER_POLL`].
     pub(crate) cancel: Option<&'a CancelToken>,
+    /// Whether a data phase came before: picks the error a missed deadline returns.
+    pub(crate) after_data: bool,
+}
+
+impl LateAnswer<'_> {
+    fn missed(&self) -> Error {
+        if self.after_data {
+            // Not `Timeout`: the data arrived, so a caller that retries timeouts would resend
+            // it all to a device that's stuck (Cmdr ERR-K5BBD).
+            Error::NoAnswerAfterData
+        } else {
+            Error::NoAnswer
+        }
+    }
 }
 
 /// Container header size in bytes.
@@ -132,6 +167,32 @@ pub(crate) struct RecoveryState {
     /// Whether that transaction stopped inside its data-out phase, so the device may still be
     /// reading bulk OUT as data (see [`Transport::end_send_phase`]).
     send_open: AtomicBool,
+    /// Whether that transaction stopped while waiting for an answer the device gives only once
+    /// it's done (see [`Owed`]), so recovery waits for it rather than draining.
+    owed: AtomicBool,
+    /// The owed answer's deadline in milliseconds, [`NO_DEADLINE`] for none.
+    owed_deadline_ms: AtomicU64,
+    /// Whether the owed answer follows a data phase (picks the error a missed deadline returns).
+    owed_after_data: AtomicBool,
+}
+
+/// [`RecoveryState::owed_deadline_ms`] for a wait with no deadline.
+const NO_DEADLINE: u64 = u64::MAX;
+
+/// An answer a device still owes for a transaction nobody waits on anymore: a copy, move, or
+/// delete it carries out before answering, or an upload it stores before answering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Owed {
+    deadline: Option<Duration>,
+    after_data: bool,
+}
+
+/// What [`RecoveryState::take`] found pending.
+#[derive(Debug, Clone, Copy)]
+struct Pending {
+    tx_id: u32,
+    send_open: bool,
+    owed: Option<Owed>,
 }
 
 impl RecoveryState {
@@ -144,21 +205,42 @@ impl RecoveryState {
     fn flag_with(&self, tx_id: u32, send_open: bool) {
         self.poisoned_tx_id.store(tx_id, Ordering::SeqCst);
         self.send_open.store(send_open, Ordering::SeqCst);
+        self.owed.store(false, Ordering::SeqCst);
         self.needed.store(true, Ordering::SeqCst);
     }
 
-    /// If recovery is pending, clear the flag and return the poisoned
-    /// transaction ID and whether its data-out phase was left open. Callers hold the operation
-    /// lock, so this is race-free.
-    fn take(&self) -> Option<(u32, bool)> {
-        if self.needed.swap(false, Ordering::SeqCst) {
-            Some((
-                self.poisoned_tx_id.load(Ordering::SeqCst),
-                self.send_open.load(Ordering::SeqCst),
-            ))
-        } else {
-            None
+    /// Flag that the device still owes `tx_id`'s answer: the next operation waits for it.
+    fn flag_owed(&self, tx_id: u32, owed: Owed) {
+        self.poisoned_tx_id.store(tx_id, Ordering::SeqCst);
+        self.send_open.store(false, Ordering::SeqCst);
+        let ms = owed.deadline.map_or(NO_DEADLINE, |d| {
+            u64::try_from(d.as_millis()).unwrap_or(NO_DEADLINE - 1)
+        });
+        self.owed_deadline_ms.store(ms, Ordering::SeqCst);
+        self.owed_after_data
+            .store(owed.after_data, Ordering::SeqCst);
+        self.owed.store(true, Ordering::SeqCst);
+        self.needed.store(true, Ordering::SeqCst);
+    }
+
+    /// If recovery is pending, clear the flag and return what's pending. Callers hold the
+    /// operation lock, so this is race-free.
+    fn take(&self) -> Option<Pending> {
+        if !self.needed.swap(false, Ordering::SeqCst) {
+            return None;
         }
+        let owed = self.owed.load(Ordering::SeqCst).then(|| {
+            let ms = self.owed_deadline_ms.load(Ordering::SeqCst);
+            Owed {
+                deadline: (ms != NO_DEADLINE).then(|| Duration::from_millis(ms)),
+                after_data: self.owed_after_data.load(Ordering::SeqCst),
+            }
+        });
+        Some(Pending {
+            tx_id: self.poisoned_tx_id.load(Ordering::SeqCst),
+            send_open: self.send_open.load(Ordering::SeqCst),
+            owed,
+        })
     }
 
     /// Whether a drain is currently pending.
@@ -186,6 +268,7 @@ struct TransactionScope<'a> {
     tx_id: u32,
     armed: bool,
     sending: bool,
+    owed: Option<Owed>,
 }
 
 impl<'a> TransactionScope<'a> {
@@ -195,6 +278,7 @@ impl<'a> TransactionScope<'a> {
             tx_id,
             armed: true,
             sending: false,
+            owed: None,
         }
     }
 
@@ -202,6 +286,12 @@ impl<'a> TransactionScope<'a> {
     /// of it went out). An exit while it's open makes recovery end it first.
     fn set_sending(&mut self, sending: bool) {
         self.sending = sending;
+    }
+
+    /// From here on, the device owes an answer it gives only once it's done, so an exit makes
+    /// the next operation wait for it rather than drain the pipe. `None` keeps the drain.
+    fn set_owed(&mut self, owed: Option<Owed>) {
+        self.owed = owed;
     }
 
     /// Mark the transaction as cleanly completed (response fully drained and
@@ -214,7 +304,10 @@ impl<'a> TransactionScope<'a> {
 impl Drop for TransactionScope<'_> {
     fn drop(&mut self) {
         if self.armed {
-            self.recovery.flag_with(self.tx_id, self.sending);
+            match self.owed {
+                Some(owed) => self.recovery.flag_owed(self.tx_id, owed),
+                None => self.recovery.flag_with(self.tx_id, self.sending),
+            }
         }
     }
 }
@@ -270,6 +363,10 @@ pub struct PtpSession {
     deferred_edit_closes: std::sync::Mutex<Vec<DeferredEditClose>>,
     /// Whether `deferred_edit_closes` has anything, so the check costs one load per operation.
     edits_deferred: AtomicBool,
+    /// How long to wait for an answer the device gives only once it's done, and whether an
+    /// abandoned wait leaves it owed; see [`set_answer_policy`](Self::set_answer_policy).
+    /// `UsbBackend` sets it at open.
+    answer_policy: std::sync::Mutex<(AnswerPolicy, bool)>,
 }
 
 impl PtpSession {
@@ -284,7 +381,54 @@ impl PtpSession {
             recovery: Arc::new(RecoveryState::default()),
             deferred_edit_closes: std::sync::Mutex::new(Vec::new()),
             edits_deferred: AtomicBool::new(false),
+            answer_policy: std::sync::Mutex::new((AnswerPolicy::PtpDefault, false)),
         }
+    }
+
+    /// Set how long to wait for an answer the device gives only once it's done (see
+    /// [`AnswerPolicy`]), and whether a wait that's abandoned leaves the answer owed.
+    ///
+    /// `wait_owed_answers` is for a device nothing can stop (Android: it gets no CLASS_CANCEL,
+    /// #54, and its server wouldn't read one mid-copy anyway): the next operation waits for the
+    /// answer. Anywhere else, the next operation's recovery cancels the transaction, which stops
+    /// a camera or a GPS unit for real.
+    pub(crate) fn set_answer_policy(&self, policy: AnswerPolicy, wait_owed_answers: bool) {
+        *self.answer_policy.lock().unwrap() = (policy, wait_owed_answers);
+    }
+
+    fn answer_policy(&self) -> (AnswerPolicy, bool) {
+        *self.answer_policy.lock().unwrap()
+    }
+
+    /// The answer a transaction waits for once its command (and `data_len` bytes of data, if it
+    /// has a data phase) went out, and what recovery owes it if the wait is abandoned. `None`
+    /// for the owed part means the plain drain ([`AnswerPolicy::PtpDefault`]).
+    fn late_answer<'a>(
+        &self,
+        data_len: Option<u64>,
+        cancel: Option<&'a CancelToken>,
+    ) -> (LateAnswer<'a>, Option<Owed>) {
+        let bulk = self.transport.bulk_timeout();
+        let (policy, wait_owed_answers) = self.answer_policy();
+        let deadline = match policy {
+            AnswerPolicy::WhileConnected => None,
+            AnswerPolicy::Within(d) => Some(d),
+            AnswerPolicy::ScaledBySize => data_len.map(|n| answer_deadline(bulk, n)),
+            AnswerPolicy::PtpDefault => Some(answer_deadline(bulk, data_len.unwrap_or(0))),
+        };
+        let after_data = data_len.is_some();
+        let owed = (wait_owed_answers && policy != AnswerPolicy::PtpDefault).then_some(Owed {
+            deadline,
+            after_data,
+        });
+        (
+            LateAnswer {
+                deadline,
+                cancel,
+                after_data,
+            },
+            owed,
+        )
     }
 
     /// Whether the bulk pipe is currently flagged for a drain before the next
@@ -591,9 +735,20 @@ impl PtpSession {
     }
 
     async fn drain_if_needed(&self) -> Result<(), Error> {
-        let Some((tx_id, send_open)) = self.recovery.take() else {
+        let Some(Pending {
+            tx_id,
+            send_open,
+            owed,
+        }) = self.recovery.take()
+        else {
             return Ok(());
         };
+        if let Some(owed) = owed {
+            if self.await_owed_answer(tx_id, owed).await? {
+                return Ok(());
+            }
+            // Something other than an answer came: fall through to the drain.
+        }
         diag_debug!(
             "recover_if_needed: draining pipe for abandoned txn={} (data-out open: {}) before next op",
             tx_id,
@@ -623,6 +778,54 @@ impl PtpSession {
             return Err(e);
         }
         Ok(())
+    }
+
+    /// Wait for the answer the device still owes `tx_id` (a copy it was carrying out when its
+    /// caller gave up, say), so the next command doesn't queue behind the device's work and time
+    /// out. A drain can't do this: an Android phone sends nothing until the copy is done, so the
+    /// drain idles out and the answer then lands in the middle of the next operation (#79).
+    ///
+    /// `Ok(true)` once the answer came. `Ok(false)` when the pipe held something that isn't a
+    /// response, so the caller drains. A missed deadline or a transport failure keeps the answer
+    /// owed for the operation after, and fails this one.
+    async fn await_owed_answer(&self, tx_id: u32, owed: Owed) -> Result<bool, Error> {
+        diag_debug!(
+            "recover_if_needed: waiting for the answer the device owes txn={} (deadline {:?})",
+            tx_id,
+            owed.deadline
+        );
+        let wait = LateAnswer {
+            deadline: owed.deadline,
+            cancel: None,
+            after_data: owed.after_data,
+        };
+        let mut skipped = 0;
+        loop {
+            let bytes = match self.receive_late_answer(&"owed answer", &wait).await {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    self.recovery.flag_owed(tx_id, owed);
+                    return Err(e);
+                }
+            };
+            match ResponseContainer::from_bytes(&bytes) {
+                Ok(response) if response.transaction_id == tx_id => {
+                    diag_debug!(
+                        "recover_if_needed: the owed answer for txn={} came: {:?}",
+                        tx_id,
+                        response.code
+                    );
+                    return Ok(true);
+                }
+                Ok(response)
+                    if is_stale_reply(response.transaction_id, tx_id)
+                        && skipped < MAX_STALE_REPLIES =>
+                {
+                    skipped += 1;
+                }
+                _ => return Ok(false),
+            }
+        }
     }
 
     // =========================================================================
@@ -678,6 +881,41 @@ impl PtpSession {
 
         diag_trace!(
             "execute: op={:?} txn={} -> {:?}",
+            operation,
+            tx_id,
+            response.code
+        );
+        scope.disarm();
+        Ok(response)
+    }
+
+    /// A transaction with no data phase that the device carries out before it answers: a
+    /// `CopyObject`, `MoveObject`, or `DeleteObject`, which Android runs whole (a 6 GB copy,
+    /// a folder's tree) inside the transaction. Waits for the answer as the session's
+    /// [`AnswerPolicy`] says, and if the wait is abandoned (dropped, or past its deadline), the
+    /// next operation waits for the answer before it sends anything (#79).
+    pub(crate) async fn execute_long(
+        &self,
+        operation: OperationCode,
+        params: &[u32],
+    ) -> Result<ResponseContainer, Error> {
+        let _guard = self.operation_lock.lock().await;
+        self.recover_if_needed().await?;
+        let tx_id = self.next_transaction_id();
+        let mut scope = TransactionScope::arm(&self.recovery, tx_id);
+        let cmd = CommandContainer {
+            code: operation,
+            transaction_id: tx_id,
+            params: params.to_vec(),
+        };
+        self.transport.send_bulk(&cmd.to_bytes()).await?;
+        let (wait, owed) = self.late_answer(None, None);
+        scope.set_owed(owed);
+        let response = self
+            .receive_response_waiting(tx_id, operation, Some(wait))
+            .await?;
+        diag_trace!(
+            "execute_long: op={:?} txn={} -> {:?}",
             operation,
             tx_id,
             response.code
@@ -876,13 +1114,13 @@ impl PtpSession {
         &self,
         tx_id: u32,
         operation: OperationCode,
-        wait: Option<AnswerWait<'_>>,
+        wait: Option<LateAnswer<'_>>,
     ) -> Result<ResponseContainer, Error> {
         let mut skipped = 0;
         loop {
             let response_bytes = match &wait {
                 None => self.transport.receive_bulk(512).await?,
-                Some(wait) => self.receive_late_answer(operation, wait).await?,
+                Some(wait) => self.receive_late_answer(&operation, wait).await?,
             };
             let response = ResponseContainer::from_bytes(&response_bytes)?;
             if response.transaction_id == tx_id {
@@ -903,17 +1141,23 @@ impl PtpSession {
     }
 
     /// Read one answer the device may be slow to send: steps of at most [`ANSWER_POLL`], so the
-    /// cancel is checked between them, until `wait.deadline` has passed, then
-    /// [`NoAnswerAfterData`](Error::NoAnswerAfterData). A transport `Timeout` loses nothing (the
-    /// read stays in flight), so a late answer still arrives whole.
+    /// cancel is checked between them, until `wait.deadline` has passed (then
+    /// [`NoAnswerAfterData`](Error::NoAnswerAfterData) or [`NoAnswer`](Error::NoAnswer)), or for
+    /// as long as it takes with no deadline. A disconnect fails the read either way. A transport
+    /// `Timeout` loses nothing (the read stays in flight), so a late answer still arrives whole.
     async fn receive_late_answer(
         &self,
-        operation: OperationCode,
-        wait: &AnswerWait<'_>,
+        what: &(dyn std::fmt::Debug + Sync),
+        wait: &LateAnswer<'_>,
     ) -> Result<Vec<u8>, Error> {
         let mut waited = Duration::ZERO;
+        let mut said_waiting_on = false;
         loop {
-            let step = ANSWER_POLL.min(wait.deadline.saturating_sub(waited));
+            let step = match wait.deadline {
+                Some(deadline) => ANSWER_POLL.min(deadline.saturating_sub(waited)),
+                None => ANSWER_POLL,
+            };
+            let started = std::time::Instant::now();
             match self.transport.receive_bulk_within(512, step).await {
                 Err(Error::Timeout) => {
                     // A transport may time out early (the virtual device's wedge answers at
@@ -923,27 +1167,39 @@ impl PtpSession {
                     if wait.cancel.is_some_and(CancelToken::is_cancelled) {
                         diag_debug!(
                             "{:?}: cancelled after {:?} waiting for the answer",
-                            operation,
+                            what,
                             waited
                         );
                         return Err(Error::Cancelled);
                     }
-                    if waited >= wait.deadline {
-                        diag_debug!(
-                            "{:?}: no answer {:?} after the data phase, giving up",
-                            operation,
-                            waited
-                        );
-                        // Not `Timeout`: the data arrived, so a caller that retries timeouts
-                        // would resend it all to a device that's stuck (Cmdr ERR-K5BBD).
-                        return Err(Error::NoAnswerAfterData);
+                    match wait.deadline {
+                        Some(deadline) if waited >= deadline => {
+                            diag_debug!("{:?}: no answer after {:?}, giving up", what, waited);
+                            return Err(wait.missed());
+                        }
+                        Some(_) => {}
+                        None => {
+                            if waited >= self.transport.bulk_timeout() && !said_waiting_on {
+                                said_waiting_on = true;
+                                diag_debug!(
+                                    "{:?}: no answer after {:?}, waiting on while connected",
+                                    what,
+                                    waited
+                                );
+                            }
+                            // With no deadline, an early timeout would spin: wait out the step.
+                            let early = step.saturating_sub(started.elapsed());
+                            if !early.is_zero() {
+                                futures_timer::Delay::new(early).await;
+                            }
+                        }
                     }
                 }
                 Ok(bytes) => {
                     if waited > self.transport.bulk_timeout() {
                         diag_debug!(
-                            "{:?}: answered {:?} after the data phase, past the {:?} bulk timeout",
-                            operation,
+                            "{:?}: answered after {:?}, past the {:?} bulk timeout",
+                            what,
                             waited,
                             self.transport.bulk_timeout()
                         );

@@ -108,6 +108,7 @@ pub(crate) struct UsbBackend {
 pub(crate) struct UsbOptions {
     pub(crate) use_object_prop_list: bool,
     pub(crate) upload_pacing: UploadPacing,
+    pub(crate) answer_wait: crate::mtp::AnswerWait,
 }
 
 impl UsbBackend {
@@ -130,6 +131,12 @@ impl UsbBackend {
         let has_partial_object = ptp_info.supports_operation(OperationCode::GetPartialObject);
         let has_object_prop_list = options.use_object_prop_list
             && ptp_info.supports_operation(OperationCode::GetObjectPropList);
+        // Nothing stops an Android phone's copy (no CLASS_CANCEL there, #54), so an answer it
+        // still owes is waited for; elsewhere recovery cancels the transaction (#79).
+        session.set_answer_policy(
+            options.answer_wait.to_policy(),
+            ptp_info.runs_android_mtp_server(),
+        );
         Self {
             session,
             device_info,
@@ -1471,6 +1478,7 @@ mod tests {
             UsbOptions {
                 use_object_prop_list: true,
                 upload_pacing: UploadPacing::HeldOpen,
+                answer_wait: crate::mtp::AnswerWait::default(),
             },
         )
     }
@@ -1623,6 +1631,7 @@ mod tests {
             UsbOptions {
                 use_object_prop_list: true,
                 upload_pacing: UploadPacing::HeldOpen,
+                answer_wait: crate::mtp::AnswerWait::default(),
             },
         )
     }

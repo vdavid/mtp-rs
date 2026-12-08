@@ -140,16 +140,32 @@ pub enum Error {
     #[error("an object with that name already exists in the destination folder")]
     AlreadyExists,
 
-    /// The device took every byte of an upload, then didn't answer within the deadline: the
-    /// transport's timeout plus 1 s per 4 MiB of the file.
+    /// The device took every byte of an upload, then didn't answer within the deadline set
+    /// with [`MtpDeviceBuilder::answer_wait`](crate::mtp::MtpDeviceBuilder::answer_wait). The
+    /// default, [`AnswerWait::WhileConnected`](crate::mtp::AnswerWait::WhileConnected), has no
+    /// deadline, so you only see this with one you chose.
     ///
     /// A device answers an upload once it has stored the file, so this one is stuck storing
     /// it. Unlike [`Timeout`](Self::Timeout), uploading again isn't a cure (it ends the same
     /// way), so it isn't [retryable](Self::is_retryable). Whether the device kept the object
-    /// is unknown: [`UploadError::partial`] carries its handle, and the next operation's
-    /// recovery cancels the transaction, after which a device usually drops it.
+    /// is unknown: [`UploadError::partial`] carries its handle. On Android the answer is still
+    /// owed, so the next operation waits for it first, under the same deadline; elsewhere the
+    /// next operation cancels the transaction, after which a device usually drops the object.
     #[error("the device took all the data but didn't answer in time")]
     NoAnswerAfterData,
+
+    /// The device took a copy, move, or delete, then didn't answer within the deadline set with
+    /// [`MtpDeviceBuilder::answer_wait`](crate::mtp::MtpDeviceBuilder::answer_wait). The
+    /// default, [`AnswerWait::WhileConnected`](crate::mtp::AnswerWait::WhileConnected), has no
+    /// deadline, so you only see this with one you chose.
+    ///
+    /// The device may still be working: an Android phone copies a whole file or folder before
+    /// it answers, and nothing can stop it. Until the answer arrives, the next operation on an
+    /// Android device first waits for it (under the same deadline) and fails like this again if
+    /// it doesn't come; on other devices it cancels the transaction. Not
+    /// [retryable](Self::is_retryable): a retry would queue a second copy behind the first.
+    #[error("the device took the command but didn't answer in time")]
+    NoAnswer,
 }
 
 impl Error {
@@ -241,6 +257,7 @@ impl From<crate::error::PtpError> for Error {
             Low::Cancelled => Error::Cancelled,
             Low::DeviceReset => Error::DeviceReset,
             Low::NoAnswerAfterData => Error::NoAnswerAfterData,
+            Low::NoAnswer => Error::NoAnswer,
             // The neutral API only ever sends names, so a too-long string is a too-long name.
             Low::StringTooLong { units } => Error::NameTooLong { units },
         }
@@ -346,6 +363,13 @@ mod tests {
         assert!(matches!(
             Error::from(crate::PtpError::NoAnswerAfterData),
             Error::NoAnswerAfterData
+        ));
+        // A retry of a copy would queue a second copy behind the one still running (#79).
+        assert!(!Error::NoAnswer.is_retryable());
+        assert!(!crate::PtpError::NoAnswer.is_retryable());
+        assert!(matches!(
+            Error::from(crate::PtpError::NoAnswer),
+            Error::NoAnswer
         ));
     }
 }

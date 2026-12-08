@@ -44,7 +44,7 @@ mod types;
 mod upload;
 
 pub use backend::{Backend, ByteRange};
-pub use device::{MtpDevice, MtpDeviceBuilder, MtpDeviceInfo};
+pub use device::{AnswerWait, MtpDevice, MtpDeviceBuilder, MtpDeviceInfo};
 pub use error::{Error, UploadError, MAX_NAME_UNITS};
 pub use event::DeviceEvent;
 pub use hotplug::{

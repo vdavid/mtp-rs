@@ -79,7 +79,7 @@ pub use mtp::{Error, UploadError};
 // Backend-neutral high-level types (the default vocabulary for `mtp::`). These root paths are the
 // SemVer promise; the nested `mtp::` paths work too but aren't what the promise is about.
 pub use mtp::{
-    watch_devices, Backend, ByteRange, Capabilities, DateTime, DeviceEvent, DeviceInfo,
+    watch_devices, AnswerWait, Backend, ByteRange, Capabilities, DateTime, DeviceEvent, DeviceInfo,
     DeviceWatch, DeviceWatchBuilder, DownloadPacing, FileDownload, FileUpload, FilesystemType,
     HotplugEvent, ListingItem, MtpDevice, MtpDeviceBuilder, MtpDeviceInfo, NewObjectInfo,
     ObjectCollection, ObjectFormat, ObjectHandle, ObjectInfo, ObjectListing, Progress,

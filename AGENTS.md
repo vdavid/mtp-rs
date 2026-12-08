@@ -87,7 +87,8 @@ values), `ObjectFormat` (raw MTP format code + category helpers), `Capabilities`
 `is_android`/`supports_*` accessors; `MtpDevice::capabilities()`, plus convenience
 `supports_rename()`/`supports_upload()`), `ByteRange { Full, From(off), Range { offset, len } }`
 (drives `download`/`download_with_pacing`), `DownloadPacing`, `UsbSpeed` (negotiated USB link speed on
-`MtpDeviceInfo::speed` / `UsbDeviceInfo::speed`; both info structs are `#[non_exhaustive]`).
+`MtpDeviceInfo::speed` / `UsbDeviceInfo::speed`; both info structs are `#[non_exhaustive]`), `AnswerWait`
+(how long a copy, move, delete, or an upload's last answer may take; § Answers the device gives only when it's done).
 
 **Download API:** streaming `Storage::download(handle, range)` returns a `FileDownload` that reads in
 windows of about two seconds and frees the session between them; `download_with_pacing` takes a
@@ -242,7 +243,7 @@ of it. It reads the version in `Cargo.toml`: a deliberate break passes once the 
 - **Unit**: `cargo test --workspace` (uses mock transport)
 - **Fuzz**: `crates/mtp-rs/fuzz/`, one cargo-fuzz target per device-facing parser, run weekly by `.github/workflows/fuzz.yml`. The proptest `fuzz_*` tests stay as the quick in-suite version. See `crates/mtp-rs/fuzz/CLAUDE.md`.
 - **Filesystem-watcher tests run in their own pass** (`just test` does this for you: everything else, then `fs_watcher` with `--test-threads=1`). They wait on real OS filesystem-event delivery, so inside the ~400-test parallel pool a loaded machine starves them past their poll budget and they fail as a group while passing every time alone. Don't fold them back in, and don't "fix" a flake there by inflating the timeout. Each one also calls `wait_for_watcher_ready` first, which writes a probe file and waits for the watcher to report it: `notify` arms its stream on a background thread, so a write issued straight after `open_virtual` can land before anything is listening. The probe file is deliberately left in place, since deleting it queues a late `ObjectRemoved` that lands after the drain and steals the next test's first event.
-- **Virtual device**: `cargo test -p mtp-rs --features virtual-device` (full protocol tests against local filesystem). Everything public is in `mtp_rs::virtual_device`. `VirtualDeviceConfig` implements `Default`, so build it as `VirtualDeviceConfig { storages: vec![...], ..Default::default() }` and state only the fields a test actually exercises; new fields must land with a default so consumers don't break (see CONTRIBUTING.md). `VirtualStorageConfig` has no `Default` (an unset `backing_dir` fails silently). Bulk reads honor the requested size like USB, so a held-open download or a window over 64 KiB comes out of `next_chunk` in 64 KiB pieces, and a consumer can test its per-call memory bound against it (#63). Fault injection: `force_partial_read_caps` (short/stall reads), `force_cancel_wedge` / `force_operation_wedge` (#18), `force_object_info_error` and `VirtualDeviceConfig::undescribable_objects` (partially-readable folders, #22). Capability shaping: `supports_partial_object` / `supports_partial_object_64` pick which partial-read ops the device advertises AND serves (both `false` models libhaze/Sphaira, where `download(ByteRange::Full)` is the only read). `GetObjectPropList` is advertised and served by default (modern Android does), so every non-root virtual-device listing takes the fast path; `supports_object_prop_list: false` turns it off, and `prop_list_declined_properties` declines single properties. It models AOSP (depth 1 includes the folder itself, unknown properties come back Undefined) except that it serves `DateCreated` alone, so both listing paths match field for field. A prop-list answer that would include an `undescribable_objects` / `force_object_info_error` object fails whole with `GeneralError`, so #22 skips still happen on the per-handle fallback. Dates: objects report their backing file's mtime (and birth time) on the clock set by `utc_offset` (default UTC, zoneless unless `dates_include_offset`), and a held-open upload's `DateModified` becomes the file's mtime (a windowed one ends at the time of its last write, like Android), so a fixture seeds a date with `File::set_modified`. `android` (default `true`) models Android's `MtpServer`: it advertises `android.com`, so the host drains instead of sending CLASS_CANCEL and ends a stopped upload with a zero-length packet, and the device drops the half-written object of a held-open upload (`UploadError::partial` is `None`, #62). `android: false` models a PTP camera: CLASS_CANCEL, and a stopped upload keeps its partial. Tests named `*_on_a_camera` cover that path. `supports_edit_objects` (default `true`, Android mode only) lists and serves the edit ops, so a windowed pacing takes the windowed path (§ Paced uploads); with the default `KeepDates` pacing an undated upload goes in windows and a dated one is held open, so a test of one path names its pacing. `keeps_upload_dates` (default `true`, like a Pixel) stamps the sent `DateModified`; `false` models a Galaxy S23 Ultra, which dates every upload at its writes. `send_object_answer_delay` (default zero) holds back the answer to a `SendObject` with data, like a GPS unit storing a big file; each read waits at most the `MtpDeviceBuilder::timeout` the device was opened with, so a test sets a short one (§ Streaming uploads). The model wedges the way a phone does on a data phase it refused unread (`virtual_device_wedged`), keeps edits across sessions (`virtual_open_edits`), and leaves filler past the edit's size when a window stops, so a host that forgets to truncate fails.
+- **Virtual device**: `cargo test -p mtp-rs --features virtual-device` (full protocol tests against local filesystem). Everything public is in `mtp_rs::virtual_device`. `VirtualDeviceConfig` implements `Default`, so build it as `VirtualDeviceConfig { storages: vec![...], ..Default::default() }` and state only the fields a test actually exercises; new fields must land with a default so consumers don't break (see CONTRIBUTING.md). `VirtualStorageConfig` has no `Default` (an unset `backing_dir` fails silently). Bulk reads honor the requested size like USB, so a held-open download or a window over 64 KiB comes out of `next_chunk` in 64 KiB pieces, and a consumer can test its per-call memory bound against it (#63). Fault injection: `force_partial_read_caps` (short/stall reads), `force_cancel_wedge` / `force_operation_wedge` (#18), `force_object_info_error` and `VirtualDeviceConfig::undescribable_objects` (partially-readable folders, #22). Capability shaping: `supports_partial_object` / `supports_partial_object_64` pick which partial-read ops the device advertises AND serves (both `false` models libhaze/Sphaira, where `download(ByteRange::Full)` is the only read). `GetObjectPropList` is advertised and served by default (modern Android does), so every non-root virtual-device listing takes the fast path; `supports_object_prop_list: false` turns it off, and `prop_list_declined_properties` declines single properties. It models AOSP (depth 1 includes the folder itself, unknown properties come back Undefined) except that it serves `DateCreated` alone, so both listing paths match field for field. A prop-list answer that would include an `undescribable_objects` / `force_object_info_error` object fails whole with `GeneralError`, so #22 skips still happen on the per-handle fallback. Dates: objects report their backing file's mtime (and birth time) on the clock set by `utc_offset` (default UTC, zoneless unless `dates_include_offset`), and a held-open upload's `DateModified` becomes the file's mtime (a windowed one ends at the time of its last write, like Android), so a fixture seeds a date with `File::set_modified`. `android` (default `true`) models Android's `MtpServer`: it advertises `android.com`, so the host drains instead of sending CLASS_CANCEL and ends a stopped upload with a zero-length packet, and the device drops the half-written object of a held-open upload (`UploadError::partial` is `None`, #62). `android: false` models a PTP camera: CLASS_CANCEL, and a stopped upload keeps its partial. Tests named `*_on_a_camera` cover that path. `supports_edit_objects` (default `true`, Android mode only) lists and serves the edit ops, so a windowed pacing takes the windowed path (§ Paced uploads); with the default `KeepDates` pacing an undated upload goes in windows and a dated one is held open, so a test of one path names its pacing. `keeps_upload_dates` (default `true`, like a Pixel) stamps the sent `DateModified`; `false` models a Galaxy S23 Ultra, which dates every upload at its writes. `send_object_answer_delay` (default zero) holds back the answer to a `SendObject` with data, like a GPS unit storing a big file; each read waits at most the `MtpDeviceBuilder::timeout` the device was opened with, so a test sets a short one (§ Streaming uploads). `long_operation_answer_delay` does the same for `CopyObject`, `MoveObject`, and `DeleteObject`, and in Android mode keeps the held answer through a cancel's drain, like a phone still copying (§ Answers the device gives only when it's done). The model wedges the way a phone does on a data phase it refused unread (`virtual_device_wedged`), keeps edits across sessions (`virtual_open_edits`), and leaves filler past the edit's size when a window stops, so a host that forgets to truncate fails.
 - **Integration**: `cargo test -p mtp-rs --test integration -- --ignored --nocapture` (needs device). Destructive tests pick a writable root folder from a priority list (Android `Download`, Garmin `Music`, Kindle `documents`, etc.); set `MTP_TEST_FOLDER=Name` to override, or a path (`Download/mtprs-test`) to keep a destructive run in a folder of its own. No match on a writable storage fails the test and names the root's folders, since a skip counts as a pass and a run of them once hid that the suite had opened the wrong device (#93). A timeout or missing device skips a test only until the device has answered once in the run; after that it fails, so a wedge mid-run can't pass as a row of skips (#43). See `crates/mtp-rs/tests/integration.rs` header for full details. To compare the two listing paths on a real device (read-only, prints timings): `MTP_TEST_LIST_FOLDER=/DCIM/Camera cargo test -p mtp-rs --test integration prop_list -- --ignored --nocapture`, or `cargo run --release -p mtp-rs --example list_speed -- DCIM/Camera`.
 - **CLI**: `cargo test -p mtp-rs-cli --features virtual-device` (runs the built binary against a virtual device). The binary shapes that device from `__MTP_RS_TEST_VIRTUAL_*` env vars (`register_test_virtual_device` in `crates/mtp-rs-cli/src/main.rs`): unreadable objects, and the device's clock (`UTC_OFFSET_MINUTES`, `DATES_INCLUDE_OFFSET`). Date tests set the host zone with `TZ`, which the CLI honors on every OS (through `jiff`). The CLI's date rules (how `ls` prints a date, which zone `get` reads a zoneless one in, why `put` sends UTC) live in `crates/mtp-rs-cli/src/cli/dates.rs`.
 - **Property**: `cargo test --workspace --all-features` (proptest fuzzing)
@@ -878,6 +879,41 @@ device look disconnected.
   (`abandoned_receive_*`). The mock's `cancel_transfer` drains its queued
   responses to mirror a real pipe drain.
 
+## Answers the device gives only when it's done (#79)
+
+Some transactions answer only once the device finished the work: `CopyObject`, `MoveObject`, and
+`DeleteObject` (no data phase; `PtpSession::execute_long`), and `SendObject` after its last byte. An
+Android phone runs a whole copy inside the transaction (AOSP `doCopyObject`): a 6 GB copy took
+~62 s and 2 GB to an SD card ~115 s on a Redmi Note 9 Pro (Linux, reporter's numbers), past the
+30 s bulk timeout.
+
+- **There's no progress to watch.** The bulk pipe is silent until the answer, nothing comes on the
+  interrupt pipe, and `GET_DEVICE_STATUS` doesn't help: AOSP's `MtpFfsHandle` serves control
+  requests only from `waitEvents()`, on the server thread that's busy copying (read on `main`,
+  2026-12-08). The only signals are the answer and a disconnect.
+- **`mtp::AnswerWait`** (`MtpDeviceBuilder::answer_wait`, per device, since how long to trust a
+  device is about the device, not one call; a per-call override would be additive) picks the wait: `WhileConnected` (default, no deadline), `Within(d)`, or
+  `ScaledBySize` (the upload rule above; a copy, move, or delete has no size to scale by, so it
+  waits while connected). It maps to the crate-private `ptp::AnswerPolicy`, whose fourth value,
+  `PtpDefault`, keeps a plain `ptp::` session as before: the bulk timeout for no-data ops, the
+  size-scaled one after data, and the drain on an abandoned wait. Past a deadline: `NoAnswer`
+  (no data) or `NoAnswerAfterData`. Neither is retryable.
+- **An answer nobody waits for anymore is owed, on Android.** A dropped future or a missed deadline
+  flags recovery with the transaction (`RecoveryState::flag_owed`, through `TransactionScope::set_owed`),
+  and the next operation's `recover_if_needed` reads answers until that one comes
+  (`await_owed_answer`), under the same deadline, before it sends. The old drain idled out
+  after 300 ms while the phone was still copying; the next command then waited behind the copy
+  and timed out, and the late answer turned up as a stale reply (the reporter's workaround leaned
+  on `MAX_STALE_REPLIES`). A missed deadline there keeps the answer owed and fails that operation
+  the same way, so a stuck phone can't block the next call forever under `Within`. Something that
+  isn't a response in the pipe falls back to the drain.
+- **Only where nothing can stop the device**: `UsbBackend::new` passes
+  `DeviceInfo::runs_android_mtp_server()` to `PtpSession::set_answer_policy`. Android gets no
+  CLASS_CANCEL (#54), and its server wouldn't read one mid-copy. Elsewhere (cameras, GPS units)
+  recovery still cancels the transaction, which stops the device for real.
+- Tests: `transport/virtual_device/long_operation_tests.rs`, with
+  `VirtualDeviceConfig::long_operation_answer_delay`. Not hardware-verified with a long copy yet.
+
 ## Streaming uploads (USB bulk transfer details)
 
 Uploads use `Transport::send_bulk_streaming()` to avoid buffering the entire
@@ -905,9 +941,11 @@ file in RAM. Key implementation notes:
   phone makes of the bytes that already went out (AOSP reads them as commands
   and drops them) hasn't been tried on hardware, so it isn't done. The lock above
   removes the trigger we know of.
-- **After the last byte, the device gets a wait scaled to the data for its
-  answer** (`answer_deadline` in `ptp/session/mod.rs`: the transport's
-  `bulk_timeout`, 30 s by default, plus 1 s per 4 MiB), read in 1 s steps
+- **After the last byte, the device gets as long as `AnswerWait` says for its
+  answer** (§ Answers the device gives only when it's done): by default while
+  it's connected; `AnswerWait::ScaledBySize` is the old rule, `answer_deadline`
+  in `ptp/session/mod.rs` (the transport's `bulk_timeout`, 30 s by default, plus
+  1 s per 4 MiB), which a plain `ptp::` session still uses. Read in 1 s steps
   (`Transport::receive_bulk_within`, which loses nothing on a `Timeout`) so a
   cancel is checked between them. A device answers `SendObject` only once it
   has stored the file: a phone does that as the bytes arrive, a Garmin Edge 850
@@ -921,7 +959,7 @@ file in RAM. Key implementation notes:
   stop token, which `UsbBackend::upload` hands to `send_object_with_info`; the
   session then ends the transaction at once (`recover_if_needed`) and returns
   `Cancelled` with the object as `partial`. `Storage::upload` without a
-  callback, and `FileUpload::finish`, wait the deadline out. Past the deadline
+  callback, and `FileUpload::finish`, wait as `AnswerWait` says. Past a deadline
   the call fails with `NoAnswerAfterData` (both `PtpError` and `mtp::Error`),
   never `Timeout`: the data arrived, so a consumer that retries timeouts would
   resend a whole file to a stuck device (Cmdr did, three times, with its bar at
@@ -929,6 +967,9 @@ file in RAM. Key implementation notes:
   the wait back to one bulk timeout, and don't wrap it in a timeout of your
   own: both cut off a device that's working. The virtual device models it with
   `send_object_answer_delay` (`transport/virtual_device/late_answer_tests.rs`).
+- **The explicit cancel above is the one exit that doesn't leave the answer
+  owed** (`scope.set_owed(None)` before its recovery): a cancel means "stop",
+  so it takes the CLASS_CANCEL path even on a device that would otherwise wait.
 - PTP data containers can span multiple USB bulk transfers. The device
   detects end-of-data via a short packet (< max packet size) or a
   zero-length packet (ZLP) when the total is a multiple of max packet size.

@@ -318,7 +318,8 @@ impl Error {
 neutral error's too, so they classify USB failures by nusb's kind, never by message text.
 
 `NoAnswerAfterData` (a device that took every byte of an upload but never answered) is deliberately not retryable: a
-resend ends the same way. See `AGENTS.md` § Streaming uploads.
+resend ends the same way. Nor is `NoAnswer` (a copy, move, or delete past its `AnswerWait` deadline): a retry queues
+behind the work still running. See `AGENTS.md` § Streaming uploads and § Answers the device gives only when it's done.
 
 ## File ownership
 

@@ -14,6 +14,14 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+### Added
+
+- **[lib] Copies, moves, and deletes that the device takes minutes to finish now complete, and you pick how long to wait with `MtpDeviceBuilder::answer_wait`** (#79). An Android phone copies a whole file or folder before it answers: a 6 GB copy took about 62 s and 2 GB to an SD card about 115 s, and mtp-rs gave up at its 30 s timeout. `AnswerWait::WhileConnected` (the default) waits until the device answers or goes away, `AnswerWait::Within(d)` sets a deadline, and `AnswerWait::ScaledBySize` is the earlier upload rule. Past a deadline, a copy, move, or delete fails with the new `Error::NoAnswer` (an upload with `NoAnswerAfterData`, as before), and neither is retryable. Nothing can stop a copy on a phone, so when a wait ends early (a deadline, or the app dropping the call), the next operation on an Android device first waits for that answer, where it used to send its command behind the copy and time out. New `VirtualDeviceConfig::long_operation_answer_delay` models the slow answer.
+
+### Changed
+
+- **[lib] An upload now waits for the device's final answer for as long as the device is connected** (was: the timeout plus 1 s per 4 MiB, then `NoAnswerAfterData`). A device storing a big file slowly is no longer cut off; to keep a deadline, pass `AnswerWait::ScaledBySize` or `AnswerWait::Within(d)` to `MtpDeviceBuilder::answer_wait`. A progress callback's `Break` still ends the wait at once. Plain `ptp::PtpSession` users keep the old waits.
+
 ## [0.41.1] - 2026-12-08
 
 Library `0.41.1` and CLI `0.12.4`. Fixes only: a cancel no longer hangs while the app reads events, and on Windows `open_first` no longer opens a mounted drive. No API change, so `^0.41` users get it through `cargo update`.

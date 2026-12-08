@@ -441,6 +441,50 @@ impl MtpDeviceInfo {
     }
 }
 
+/// How long to wait for an answer the device gives only once it's done: for a copy, move, or
+/// delete it carries out on its side, and after the last byte of an upload, while it stores
+/// the file. Set it with [`MtpDeviceBuilder::answer_wait`].
+///
+/// These can take minutes: an Android phone copies a whole 6 GB file, or a folder's tree,
+/// before it answers, and a GPS unit can take tens of seconds to store a big upload. Nothing
+/// shows on the wire meanwhile, so there's no progress to watch. The default,
+/// [`WhileConnected`](Self::WhileConnected), waits until the answer comes or the device goes
+/// away; drop the call's future to stop waiting sooner.
+///
+/// When a wait ends early (a deadline, or a dropped future), an Android phone keeps working:
+/// nothing can stop its copy. So the answer is still owed, and the next operation waits for it
+/// (with the same deadline) before it sends anything, so it doesn't queue behind the phone's
+/// work and time out. Other devices (cameras, GPS units) get the transaction cancelled instead,
+/// which stops them.
+///
+/// USB backend only. On Windows, WPD's driver has its own timeouts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AnswerWait {
+    /// No deadline: wait until the device answers or disconnects (the default).
+    #[default]
+    WhileConnected,
+    /// At most this long from the command (for an upload, from its last byte). Past it, a copy,
+    /// move, or delete fails with [`Error::NoAnswer`], and an upload with
+    /// [`Error::NoAnswerAfterData`].
+    Within(Duration),
+    /// For an upload, the device's timeout plus 1 s per 4 MiB of the file, then
+    /// [`Error::NoAnswerAfterData`]. A copy, move, or delete sends no data to scale by, so those
+    /// wait while connected.
+    ScaledBySize,
+}
+
+impl AnswerWait {
+    pub(crate) fn to_policy(self) -> crate::ptp::AnswerPolicy {
+        use crate::ptp::AnswerPolicy;
+        match self {
+            AnswerWait::WhileConnected => AnswerPolicy::WhileConnected,
+            AnswerWait::Within(d) => AnswerPolicy::Within(d),
+            AnswerWait::ScaledBySize => AnswerPolicy::ScaledBySize,
+        }
+    }
+}
+
 /// Builder for MtpDevice configuration.
 pub struct MtpDeviceBuilder {
     timeout: Duration,
@@ -449,6 +493,7 @@ pub struct MtpDeviceBuilder {
     reuse_existing_session_id: Option<u32>,
     use_object_prop_list: bool,
     upload_pacing: crate::UploadPacing,
+    answer_wait: AnswerWait,
 }
 
 impl MtpDeviceBuilder {
@@ -461,6 +506,7 @@ impl MtpDeviceBuilder {
             reuse_existing_session_id: None,
             use_object_prop_list: true,
             upload_pacing: crate::UploadPacing::default(),
+            answer_wait: AnswerWait::default(),
         }
     }
 
@@ -674,10 +720,34 @@ impl MtpDeviceBuilder {
         self
     }
 
+    /// How long to wait for an answer the device gives only once it's done: a copy, move, or
+    /// delete it carries out on its side, or the storing of an upload (default
+    /// [`AnswerWait::WhileConnected`], no deadline). See [`AnswerWait`].
+    ///
+    /// ```rust,no_run
+    /// use mtp_rs::{AnswerWait, MtpDevice};
+    /// use std::time::Duration;
+    ///
+    /// # async fn example() -> Result<(), mtp_rs::Error> {
+    /// // Give up on a copy or an upload's answer after 10 minutes.
+    /// let device = MtpDevice::builder()
+    ///     .answer_wait(AnswerWait::Within(Duration::from_secs(600)))
+    ///     .open_first()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn answer_wait(mut self, wait: AnswerWait) -> Self {
+        self.answer_wait = wait;
+        self
+    }
+
     fn usb_options(&self) -> UsbOptions {
         UsbOptions {
             use_object_prop_list: self.use_object_prop_list,
             upload_pacing: self.upload_pacing,
+            answer_wait: self.answer_wait,
         }
     }
 

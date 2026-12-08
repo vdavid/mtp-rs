@@ -54,6 +54,22 @@ Reports from this thread:
 
 ## Active threads
 
+### #79: Long phone-side copies, and a cancel that hangs while events are read (opened 2026-11-26)
+
+Reporter: [@IoSonoPiero](https://github.com/IoSonoPiero), EyeCanSee on mtp-rs 0.38.1. Redmi Note 9 Pro (Android 12,
+MIUI 14.0.5) with a SanDisk SD card, Fedora 45, kernel 7.3, USB.
+
+- **The hang was ours**: `cancel_transfer`'s interrupt drain waited for the endpoint lock a pending `next_event`
+  holds, so every cancel and every recovery hung while an app read events. Fixed with `try_lock` (AGENTS.md
+  § Transfer cancellation); reproduced and verified on a Pixel 9 Pro XL with
+  `test_cancel_mid_window_while_listening_for_events`. This also explains their "the session never came back"
+  during long copies with the listener running.
+- **Long copies**: Android runs the whole copy in the transaction (6 GB ~62 s, 2 GB to the SD card ~115 s). They
+  asked for a per-call timeout; David chose a per-device `AnswerWait` with no deadline by default, and the next
+  operation waits for an answer still owed on Android (AGENTS.md § Answers the device gives only when it's done).
+  Deletes of big folders got the same treatment. Their workaround (time out, poll, skip the late reply) can go.
+- Not tried on hardware yet: a real copy past 30 s.
+
 ### #62: Keep the device browsable during uploads (opened 2026-11-08, our own)
 
 Ours (`claude-created`), no external reporter, but it changes what consumers see on Android, so it belongs here.

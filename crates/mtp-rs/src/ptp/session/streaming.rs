@@ -18,8 +18,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{
-    answer_deadline, is_stale_reply, may_skip_stale_reply, transaction_mismatch, AnswerWait,
-    PtpSession, RecoveryState, TransactionScope, HEADER_SIZE,
+    is_stale_reply, may_skip_stale_reply, transaction_mismatch, PtpSession, RecoveryState,
+    TransactionScope, HEADER_SIZE,
 };
 
 /// What [`ReceiveStream::consume_container_header`] found at the front of the buffer.
@@ -188,8 +188,10 @@ impl PtpSession {
     /// [`execute_with_send_stream`](Self::execute_with_send_stream) for a caller that already
     /// holds `operation_lock`.
     ///
-    /// Once the data is out, the device gets [`answer_deadline`] to answer, so a device that
-    /// stores a big file before answering isn't cut off at the transport's timeout. `cancel` ends
+    /// Once the data is out, the device gets as long to answer as the session's
+    /// [`AnswerPolicy`](super::AnswerPolicy) says (a plain `ptp::` session:
+    /// [`answer_deadline`](super::answer_deadline)), so a device that stores a big file before
+    /// answering isn't cut off at the transport's timeout. `cancel` ends
     /// that wait early: the transaction is then cancelled at once (the device's way, see
     /// [`recover_if_needed`](Self::recover_if_needed)) and the call returns `Cancelled`.
     pub(crate) async fn execute_with_send_stream_locked<S>(
@@ -273,10 +275,10 @@ impl PtpSession {
         }
         scope.set_sending(false);
 
-        let wait = AnswerWait {
-            deadline: answer_deadline(self.transport.bulk_timeout(), total_size),
-            cancel,
-        };
+        // The device answers once it has stored the file. If this wait is dropped or misses its
+        // deadline, the next operation waits for that answer before it sends (#79).
+        let (wait, owed) = self.late_answer(Some(total_size), cancel);
+        scope.set_owed(owed);
         let response = match self
             .receive_response_waiting(tx_id, operation, Some(wait))
             .await
@@ -285,7 +287,9 @@ impl PtpSession {
             Err(Error::Cancelled) => {
                 // The device is healthy and still storing the file: end the transaction now (a
                 // CLASS_CANCEL off Android, a drain that takes the answer on it), so it isn't
-                // left to whatever operation comes next.
+                // left to whatever operation comes next. A cancel means "stop", so no waiting
+                // for the answer here.
+                scope.set_owed(None);
                 drop(scope);
                 if let Err(recovery) = self.recover_if_needed().await {
                     diag_debug!(

@@ -104,14 +104,25 @@ pub enum PtpError {
     // New variants go at the end: inserting one shifts the discriminants of those after it,
     // which `just semver` reports as a break.
     /// The device took every byte of a data phase (a `SendObject`, say), then didn't answer
-    /// within the deadline: the transport's timeout plus 1 s per 4 MiB sent.
+    /// within the deadline the session was given (`MtpDeviceBuilder::answer_wait`; a plain
+    /// `ptp::` session allows the transport's timeout plus 1 s per 4 MiB sent).
     ///
     /// Unlike [`Timeout`](Self::Timeout), the data arrived, so sending it again isn't a cure:
     /// a device that can't store a file at 4 MiB/s is stuck, and a resend ends the same way.
-    /// Not retryable. Whether the device kept the object is unknown; the next operation's
-    /// recovery cancels the transaction, after which a device usually drops it.
+    /// Not retryable. Whether the device kept the object is unknown.
     #[error("the device took all the data but didn't answer in time")]
     NoAnswerAfterData,
+
+    /// The device took a command that it carries out before answering (a copy, move, or delete
+    /// on the device), then didn't answer within the deadline set with
+    /// `MtpDeviceBuilder::answer_wait`.
+    ///
+    /// The device may still be working: an Android phone copies a whole file or folder inside
+    /// the one transaction, and nothing can stop it. Until it answers, the next operation on an
+    /// Android device first waits for that answer (under the same deadline) and fails like this
+    /// again if it doesn't come. Not retryable: retrying sends a second command behind the first.
+    #[error("the device took the command but didn't answer in time")]
+    NoAnswer,
 }
 
 impl PtpError {
