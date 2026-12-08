@@ -14,6 +14,10 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+## [0.42.1] - 2026-12-08
+
+Library `0.42.1` and CLI `0.13.1`. A pure fix, so `^0.42` users get it through `cargo update`.
+
 ### Fixed
 
 - **[lib] Opening an Android phone right after another process died mid-upload no longer fails** (#95). The phone was still waiting for the rest of the upload, took the new `OpenSession` as its end, and answered the dead upload with `GeneralError` instead, so the open failed (the next one worked). The open now sees that the answer belongs to another transaction and asks again. Seen with `mtp-rs put` killed mid-upload on a Pixel 9 Pro XL: fixed 3 of 3.
