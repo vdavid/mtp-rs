@@ -43,9 +43,58 @@ use windows::Win32::System::Variant::VT_LPWSTR;
 pub(crate) struct DeviceEntry {
     /// The WPD PnP device id string (passed to [`WpdDevice::open`]).
     pub(crate) pnp_id: String,
+    /// Windows serves this device through WPD's file-system driver (WpdFs): a USB drive, an SD
+    /// card, or any other mounted volume. It isn't an MTP/PTP device, so it never gets opened.
+    pub(crate) is_mass_storage: bool,
 }
 
-/// Enumerate the portable devices Windows currently sees.
+/// The MTP/PTP devices among `entries`, in enumeration order.
+///
+/// WPD lists every mounted volume next to the phones and cameras (WpdFs, #93): with a USB drive
+/// plugged in, "the first device" was that drive, and a consumer that opened it got the drive's
+/// root folders as an MTP storage.
+fn mtp_devices(mut entries: Vec<DeviceEntry>) -> Vec<DeviceEntry> {
+    entries.retain(|entry| !entry.is_mass_storage);
+    entries
+}
+
+/// The registry type `GetDeviceProperty` reports for a 32-bit value (`REG_DWORD`).
+const REG_DWORD: u32 = 4;
+
+/// Whether a `PortableDeviceIsMassStorage` value read through `GetDeviceProperty` says "mass
+/// storage": a nonzero `REG_DWORD`. WpdFs sets it to 1 on every volume it serves; MTP drivers
+/// don't set it at all.
+fn mass_storage_flag(value_type: u32, data: &[u8]) -> bool {
+    value_type == REG_DWORD
+        && <[u8; 4]>::try_from(data).is_ok_and(|bytes| u32::from_le_bytes(bytes) != 0)
+}
+
+/// Read the `PortableDeviceIsMassStorage` property WPD keeps for the device in the registry. No
+/// device gets opened, so a locked or slow drive costs nothing. Missing or unreadable means not
+/// mass storage.
+///
+/// # Safety
+/// Must run on a COM-initialized (MTA) thread.
+unsafe fn is_mass_storage(manager: &IPortableDeviceManager, pnp_id: &str) -> bool {
+    let id = wide(pnp_id);
+    let name = wide("PortableDeviceIsMassStorage");
+    let mut data = [0u8; 4];
+    let mut size = data.len() as u32;
+    let mut value_type = 0u32;
+    manager
+        .GetDeviceProperty(
+            PCWSTR(id.as_ptr()),
+            PCWSTR(name.as_ptr()),
+            data.as_mut_ptr(),
+            &mut size,
+            &mut value_type,
+        )
+        .is_ok()
+        && mass_storage_flag(value_type, data.get(..size as usize).unwrap_or_default())
+}
+
+/// Enumerate the MTP/PTP devices Windows currently sees, leaving out the volumes WPD also lists
+/// (see [`mtp_devices`]).
 ///
 /// # Safety
 /// Must run on a COM-initialized (MTA) thread.
@@ -66,13 +115,18 @@ pub(crate) unsafe fn enumerate() -> Result<Vec<DeviceEntry>, Error> {
         .GetDevices(ids.as_mut_ptr(), &mut count)
         .map_err(map_hresult)?;
 
-    let out = ids
+    let entries = ids
         .iter()
-        .map(|&p| DeviceEntry {
-            pnp_id: take_pwstr(p),
+        .map(|&p| {
+            let pnp_id = take_pwstr(p);
+            let is_mass_storage = is_mass_storage(&manager, &pnp_id);
+            DeviceEntry {
+                pnp_id,
+                is_mass_storage,
+            }
         })
         .collect();
-    Ok(out)
+    Ok(mtp_devices(entries))
 }
 
 /// An open WPD device with all its COM interface pointers. Lives only on the actor thread.
@@ -1161,7 +1215,55 @@ fn capabilities_from(commands: &[PROPERTYKEY]) -> Capabilities {
 
 #[cfg(test)]
 mod tests {
-    use super::pnp_id_to_instance_id;
+    use super::{mass_storage_flag, mtp_devices, pnp_id_to_instance_id, DeviceEntry, REG_DWORD};
+
+    fn entry(pnp_id: &str, is_mass_storage: bool) -> DeviceEntry {
+        DeviceEntry {
+            pnp_id: pnp_id.to_string(),
+            is_mass_storage,
+        }
+    }
+
+    /// #93: mami-laptop's build SSD (`D:\`, served by WpdFs) enumerated before the Pixel, so
+    /// "the first device" was the drive.
+    #[test]
+    fn mtp_devices_leaves_out_volumes_and_keeps_order() {
+        let entries = vec![
+            entry(
+                r"\\?\swd#wpdbusenum#{93a38686-723f-11f1-8c8f-74c63b385d22}#0000000001000000#{6ac27878-a6fa-4155-ba85-f98f491d4f33}",
+                true,
+            ),
+            entry(
+                r"\\?\usb#vid_18d1&pid_4ee1#46061fdas000a4#{6ac27878-a6fa-4155-ba85-f98f491d4f33}",
+                false,
+            ),
+            entry(
+                r"\\?\swd#wpdbusenum#_??_usbstor#disk&ven_test&prod_stick#{6ac27878-a6fa-4155-ba85-f98f491d4f33}",
+                true,
+            ),
+            entry(
+                r"\\?\usb#vid_04a9&pid_3218#camera#{6ac27878-a6fa-4155-ba85-f98f491d4f33}",
+                false,
+            ),
+        ];
+        let kept: Vec<String> = mtp_devices(entries).into_iter().map(|e| e.pnp_id).collect();
+        assert_eq!(
+            kept,
+            [
+                r"\\?\usb#vid_18d1&pid_4ee1#46061fdas000a4#{6ac27878-a6fa-4155-ba85-f98f491d4f33}",
+                r"\\?\usb#vid_04a9&pid_3218#camera#{6ac27878-a6fa-4155-ba85-f98f491d4f33}",
+            ]
+        );
+    }
+
+    #[test]
+    fn mass_storage_flag_reads_a_nonzero_dword() {
+        assert!(mass_storage_flag(REG_DWORD, &1u32.to_le_bytes()));
+        assert!(!mass_storage_flag(REG_DWORD, &0u32.to_le_bytes()));
+        // REG_SZ, or a short read: not the flag WpdFs writes.
+        assert!(!mass_storage_flag(1, &1u32.to_le_bytes()));
+        assert!(!mass_storage_flag(REG_DWORD, &[1, 0]));
+    }
 
     #[test]
     fn instance_id_strips_interface_prefix_and_class_guid() {

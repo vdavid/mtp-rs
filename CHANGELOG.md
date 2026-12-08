@@ -14,6 +14,10 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+### Fixed
+
+- **[lib] On Windows, `MtpDevice::open_first` no longer opens a USB drive, SD card, or other mounted volume as if it were an MTP device** (#93). WPD lists every volume next to the phones and cameras (its WpdFs driver), so with a drive plugged in, "the first device" could be that drive: `storages()` and `list_objects(None)` then answered with the drive's root folders, and Auto mode never fell back to USB. The WPD backend now leaves out every device Windows itself marks as mass storage (`PortableDeviceIsMassStorage`), read from the registry without opening it, so `open_first` opens the phone or camera, and `open_by_serial` no longer opens each mounted drive to compare serials. `open_by_location` was never affected.
+
 ### Changed
 
 - **[lib] The Windows WPD backend now builds on `windows` and `windows-core` 0.101 (was 0.62.2).** Both stay pinned to an exact version. No API change.

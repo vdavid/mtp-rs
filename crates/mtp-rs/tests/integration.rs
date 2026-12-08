@@ -39,7 +39,11 @@
 //! A value with a `/` is a path from the storage root, so a run can stay in a folder of its own:
 //! `MTP_TEST_FOLDER=Download/mtprs-test` (create it first).
 //!
-//! When no match is found, destructive tests skip with a clear log line.
+//! When no match is found on a writable storage, destructive tests fail and name the root's
+//! folders, since a skip would count as a pass (#93). A read-only storage skips.
+//!
+//! `test_ptp_device` opens the device over raw PTP. On Windows that needs a WinUSB-bound device
+//! (a camera bound with Zadig), so with a phone on WPD it skips and says why.
 //!
 //! ## Picking a file for download tests
 //!
@@ -263,6 +267,21 @@ fn exclusive_access_always_skips_and_other_errors_never_do() {
     let other = Error::invalid_data("expected Response container type (3), got 45616");
     assert!(!should_skip(&other, false));
     assert!(!should_skip(&other, true));
+}
+
+/// Whether a raw PTP open failed because the OS driver owns the device. On Windows a phone is
+/// bound to WPD's MTP driver, so nusb can't claim its interface and the open fails `Unsupported`;
+/// only a WinUSB-bound device (a camera bound with Zadig) speaks raw PTP there.
+fn raw_ptp_unreachable(e: &mtp_rs::Error) -> bool {
+    cfg!(windows) && matches!(e, mtp_rs::Error::Unsupported)
+}
+
+#[test]
+fn only_an_unsupported_open_on_windows_means_raw_ptp_is_unreachable() {
+    use mtp_rs::Error;
+    assert_eq!(raw_ptp_unreachable(&Error::Unsupported), cfg!(windows));
+    assert!(!raw_ptp_unreachable(&Error::Timeout));
+    assert!(!raw_ptp_unreachable(&Error::NoDevice));
 }
 
 fn print_device_help(e: &mtp_rs::Error) {
@@ -564,6 +583,35 @@ async fn find_writable_folder(storage: &Storage) -> Option<(ObjectHandle, String
         );
     }
     None
+}
+
+/// [`find_writable_folder`] for a destructive test, which can't check anything without one.
+///
+/// A read-only storage skips. A writable one with no matching folder fails the test: a skip there
+/// counts as a pass, and a whole destructive run of them once hid that the suite had opened the
+/// wrong device (#93). The panic names the root's folders so the fix (`MTP_TEST_FOLDER`) is one
+/// look away.
+async fn require_writable_folder(storage: &Storage) -> Option<(ObjectHandle, String)> {
+    if let Some(found) = find_writable_folder(storage).await {
+        tlog!("Using writable folder: {}", found.1);
+        return Some(found);
+    }
+    if !storage.info().is_writable {
+        tlog!("SKIPPING: the first storage is read-only");
+        return None;
+    }
+    let root_folders: Vec<String> = match storage.list_objects(None).await {
+        Ok(objects) => objects
+            .into_iter()
+            .filter(|o| o.is_folder())
+            .map(|o| o.filename)
+            .collect(),
+        Err(e) => vec![format!("(listing the root failed: {e:?})")],
+    };
+    panic!(
+        "no writable test folder on a writable storage, so this destructive test can't run. \
+         Set MTP_TEST_FOLDER to one of the root's folders: {root_folders:?}"
+    );
 }
 
 /// Resolve a `/`-separated folder path from the storage root to its handle.
@@ -919,7 +967,22 @@ mod readonly {
     #[ignore]
     #[serial]
     async fn test_ptp_device() {
-        let device = try_device!(crate::open_test_ptp().await, "open PTP device");
+        let device = match crate::open_test_ptp().await {
+            Ok(device) => device,
+            Err(e) => {
+                let e: mtp_rs::Error = e.into();
+                if crate::raw_ptp_unreachable(&e) {
+                    tlog!(
+                        "SKIPPING: raw PTP can't reach this device: Windows binds it to its MTP \
+                         driver (WPD), and raw PTP needs a WinUSB-bound device (a camera bound \
+                         with Zadig). The MTP tests cover it through WPD."
+                    );
+                } else {
+                    crate::skip_or_fail("open PTP device", &e);
+                }
+                return;
+            }
+        };
         let info = try_device!(device.get_device_info().await, "get device info");
         tlog!("PTP Device: {} {}", info.manufacturer, info.model);
 
@@ -1467,12 +1530,11 @@ mod destructive {
                 return None;
             }
         };
-        let storage = storages.into_iter().next()?;
-        let Some((handle, name)) = find_writable_folder(&storage).await else {
-            tlog!("No writable folder found, skipping (set MTP_TEST_FOLDER to override)");
+        let Some(storage) = storages.into_iter().next() else {
+            tlog!("SKIPPING: device reports no storages (unlock the phone and grant 'Allow access to phone data')");
             return None;
         };
-        tlog!("Using writable folder: {}", name);
+        let (handle, _) = crate::require_writable_folder(&storage).await?;
         Some((device, storage, handle))
     }
 
@@ -1567,11 +1629,9 @@ mod destructive {
 
         let storages = try_device!(device.storages().await, "get storages");
         let storage = first_storage!(storages);
-        let Some((folder_handle, folder_name)) = find_writable_folder(storage).await else {
-            tlog!("No writable folder found, skipping (set MTP_TEST_FOLDER to override)");
+        let Some((folder_handle, _)) = crate::require_writable_folder(storage).await else {
             return;
         };
-        tlog!("Using writable folder: {}", folder_name);
 
         let original = format!("mtp-rs-rename-{}.txt", std::process::id());
         let renamed = format!("mtp-rs-renamed-{}.txt", std::process::id());
