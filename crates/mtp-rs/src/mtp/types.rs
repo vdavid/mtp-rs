@@ -457,7 +457,7 @@ impl StorageInfo {
 ///
 /// Replaces switching on backend-specific operation codes. The USB/PTP backend computes these from
 /// the device's advertised operations; the WPD backend computes them from WPD command support.
-/// Advertised support can still be wrong on some devices (see the Fujifilm quirk in `AGENTS.md`),
+/// Advertised support can still be wrong on some devices (see the Fujifilm quirk in `docs/device-quirks.md`),
 /// so treat these as a strong hint, not a guarantee.
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]

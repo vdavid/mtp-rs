@@ -1,6 +1,6 @@
 # WPD partial reads through the MTP passthrough (#61)
 
-Status: implemented (`crates/mtp-rs/src/mtp/backend/wpd/passthrough.rs`; how it behaves now is in `AGENTS.md` § Windows WPD backend). This doc keeps the research and the probe (`crates/mtp-rs/examples/wpd_partial_probe.rs`, run on a Pixel 9 Pro XL and a POCO X6 Pro, § Results). The shipped shape follows § If it works, with a cancel that reads the rest of the window, and the MTP handle checked once per object with a passthrough `GetObjectInfo`. End-to-end numbers through the public API: `crates/mtp-rs/examples/paced_with_calls.rs`, results in `AGENTS.md`.
+Status: implemented (`crates/mtp-rs/src/mtp/backend/wpd/passthrough.rs`; how it behaves now is in `crates/mtp-rs/src/mtp/backend/wpd/DETAILS.md`). This doc keeps the research and the probe (`crates/mtp-rs/examples/wpd_partial_probe.rs`, run on a Pixel 9 Pro XL and a POCO X6 Pro, § Results). The shipped shape follows § If it works, with a cancel that reads the rest of the window, and the MTP handle checked once per object with a passthrough `GetObjectInfo`. End-to-end numbers through the public API: `crates/mtp-rs/examples/paced_with_calls.rs`, results in `crates/mtp-rs/src/mtp/backend/wpd/DETAILS.md`.
 Tags on claims: **[verified]** (we ran it), **[docs]** (Microsoft documentation or sample), **[code]** (someone
 else's working code), **[guess]** (reasoning, untested).
 
@@ -8,9 +8,8 @@ else's working code), **[guess]** (reasoning, untested).
 
 - On WPD the default-resource `IStream` of an Android phone is forward-only: `Seek` returns `E_NOTIMPL` (Pixel 9 Pro XL)
   **[verified]**. `stream_seek` falls back to read-and-discard, so reopening at offset N costs reading N bytes.
-- Paced downloads (`AGENTS.md` § Paced downloads) read in windows and let other requests run between them. On WPD
-  an open stream keeps the device busy, so the worker releases it before any other request (`AGENTS.md` § Windows
-  WPD backend). Every window after another call then reopens the stream and re-reads the prefix: O(offset) per window,
+- Paced downloads (`crates/mtp-rs/src/mtp/DETAILS.md` § Paced downloads) read in windows and let other requests run between them. On WPD
+  an open stream keeps the device busy, so the worker releases it before any other request (`crates/mtp-rs/src/mtp/backend/wpd/DETAILS.md`). Every window after another call then reopens the stream and re-reads the prefix: O(offset) per window,
   O(n²) per file. #61: 1 GB at 6.9 MB/s with 20 calls in between, 0.7 MB/s with ~200.
 - Fix under evaluation: real partial reads, by sending MTP `GetPartialObject64` (0x95C1) or `GetPartialObject`
   (0x101B) through the Windows MTP driver's passthrough. Each window is then its own MTP transaction with no stream

@@ -58,7 +58,7 @@ Standard Rust: `snake_case` for functions/variables/modules, `CamelCase` for typ
 
 ## 9. Git
 
-- Short imperative commit titles (50 chars max): "Add streaming download support"
+- Conventional-commits titles that lead with impact, what the change achieves and why: "fix: opening an Android phone right after another process died mid-upload works the first time (#95)". No title length cap; bodies explain the change, since the commit message is where it gets explained
 - One logical change per commit; don't mix formatting with functional changes
 - Run `just` before committing
 

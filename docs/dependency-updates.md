@@ -104,7 +104,7 @@ job checks the consumer's view independently.
 ## Per-dependency notes
 
 - **`nusb`**: the whole USB layer. Green CI proves only the mock and virtual transports. Before merging, run the
-  integration suite against a real device (AGENTS.md "Testing", and `docs/debugging.md` for device setup). A `nusb` bump
+  integration suite against a real device (docs/testing.md, and `docs/debugging.md` for device setup). A `nusb` bump
   is no longer a potential mtp-rs major, even across a 0.x: no stable signature names a `nusb` type (`PtpError::Usb`
   holds an opaque `UsbError`), and what does is behind `unstable-raw`, which is exempt from SemVer. It still ships as a
   normal release with a changelog line for `unstable-raw` users.
@@ -113,8 +113,7 @@ job checks the consumer's view independently.
   is allowed in `crates/mtp-rs/Cargo.toml`: `enum_repr_variant_discriminant_changed`. Adding a code to a `ptp::` code
   enum moves the implicit discriminant of its catch-all `Unknown(u16)`, which that lint reports as a major break,
   though only an unsafe pointer cast can see it (the wire value comes from `u16::from`). It fired when #62 added
-  0x95C2–0x95C5. A new code is additive, so don't count it as a `ptp::` break for the 1.0 decision (AGENTS.md § Public
-  surface and stability).
+  0x95C2–0x95C5. A new code is additive, so don't count it as a `ptp::` break for the 1.0 decision (`docs/stability.md`).
 - **`windows` and `windows-core`**: the WPD backend. CI on `windows-latest` compiles and runs the conformance harness
   but has no device, so verify against a phone on Windows before merging.
   - **0.62 → 0.101 needed no code change**: only `windows-core` moving with it (verified with `cargo check` and the

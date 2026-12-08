@@ -2,7 +2,7 @@
 //! file's mtime, and how `put` sends a local file's mtime to the device.
 //!
 //! Most devices write zoneless dates, which mean "wall-clock time in the device's zone", never UTC
-//! (`AGENTS.md` § Known device quirks). The CLI never makes a zone up when it prints one, and when
+//! (`docs/device-quirks.md`). The CLI never makes a zone up when it prints one, and when
 //! it needs an instant (an mtime), it reads a zoneless date in the host's zone: a phone usually sits
 //! on the same desk as the computer it's plugged into.
 

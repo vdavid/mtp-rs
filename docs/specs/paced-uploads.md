@@ -1,13 +1,13 @@
 # Paced uploads (#62): research spike
 
 Goal: find out whether an upload to an Android phone can go out in windows through AOSP's edit operations, so the
-session is free between windows the way paced downloads free it (AGENTS.md § Paced downloads). This doc holds the
+session is free between windows the way paced downloads free it (crates/mtp-rs/src/mtp/DETAILS.md § Paced downloads). This doc holds the
 evidence and the options.
 
 ## Status
 
-**Built (option 1), on by default where it keeps dates.** The design and its rules are in AGENTS.md § Paced
-uploads; this doc keeps the evidence. Decisions (David, 2026-11-11):
+**Built (option 1), on by default where it keeps dates.** The design and its rules are in docs/uploads.md
+§ Paced uploads; this doc keeps the evidence. Decisions (David, 2026-11-11):
 
 - Windowed uploads on devices listing 0x95C2–0x95C5, everything else one `SendObject`, WPD keeps `Commit`.
 - **The default is #68's option (a), "dates win"** ([#68](https://github.com/vdavid/mtp-rs/issues/68)):
@@ -16,7 +16,7 @@ uploads; this doc keeps the evidence. Decisions (David, 2026-11-11):
   first held-open upload dated more than three days from now (no device list); a Pixel keeps them, a Galaxy S23
   Ultra drops them, so Samsung gets windows from its second dated upload on. An explicit pacing always wins.
   Windows lose the file's date on Android, and nothing can set it afterwards (§ Dates (#68)). The matching
-  rule and its tolerances are in AGENTS.md § Paced uploads. Hardware-verified on the Pixel (`Kept`) and the
+  rule and its tolerances are in docs/uploads.md § Paced uploads. Hardware-verified on the Pixel (`Kept`) and the
   Galaxy S23 Ultra (`Dropped`) (`test_default_upload_pacing_keeps_dates`, § The built API on hardware).
 - **Upstream**: an AOSP patch lets `SetObjectPropValue(DateModified)` set the date, so a windowed upload could keep
   it ([bug 584828271](https://issuetracker.google.com/issues/584828271),
@@ -284,7 +284,7 @@ Pixel 9 Pro XL, Android 17, macOS/nusb, USB 3 (5 Gb/s), 2026-11-11 evening, the 
   worker's LIFO slot, and an Android listing is about six requests (one `GetObjectPropList` per property), and
   between them the uploader, woken on another worker, took the lock back. Instrumented: the listing's first request
   got in after the window, its second waited the next whole window. The virtual device showed the same (80–255
-  windows of 64 KiB). Fixed with `OperationLock::let_waiting_calls_in` (AGENTS.md § Paced downloads), after which
+  windows of 64 KiB). Fixed with `OperationLock::let_waiting_calls_in` (crates/mtp-rs/src/mtp/DETAILS.md § Paced downloads), after which
   12 of 12 listings waited only for the window in flight (1.28–1.65 s, windows of 1.4–1.9 s), at the same
   throughput. Downloads share the fix; their virtual-device test failed the same way, but they weren't rerun
   under contention on hardware.
@@ -346,7 +346,7 @@ mtp-rs 0.42.0, tests in `Download/mtp42-prova`. No wedge anywhere.
 - **Windows keep the date on this phone**: every windowed upload read back the sent date over MTP (internal storage
   and card), and `adb shell stat` on the card showed the sent mtime from the first 52 MB to the end. The edit-op
   code in AOSP's `MtpServer.cpp` is identical in `android12-release` and `main` (diffed 2026-12-08), so the
-  difference is below `MtpServer`. This is what the windowed-date probe learns (AGENTS.md § Paced uploads).
+  difference is below `MtpServer`. This is what the windowed-date probe learns (docs/uploads.md § Paced uploads).
 - One image's thumbnail answered `GeneralError` every time, even with nothing else running: that file, not us.
 
 ## The windowed-date probe on hardware

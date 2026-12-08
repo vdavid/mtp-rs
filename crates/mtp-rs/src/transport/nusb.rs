@@ -1159,7 +1159,7 @@ impl Transport for NusbTransport {
         // session down; a reopen issued immediately gets `SessionAlreadyOpen`,
         // and hammering close/open at it keeps it busy and re-wedges it. So
         // reopen timing is the caller's job: on `DeviceReset`, drop the device,
-        // wait a beat, and open again (see the AGENTS.md cancellation notes).
+        // wait a beat, and open again (see `transport/DETAILS.md` § Transfer cancellation).
         if wedged {
             diag_debug!(
                 "cancel_transfer: step 5 device wedged after cancel (#18), issuing DEVICE_RESET; \

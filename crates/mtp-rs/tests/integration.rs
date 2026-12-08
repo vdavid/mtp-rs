@@ -2757,7 +2757,7 @@ mod destructive {
 
     /// Small uploads while another task lists the same folder in a loop: no listing may land
     /// between an upload's `SendObjectInfo` and `SendObject`, since Android forgets the info and
-    /// refuses the data (#62, AGENTS.md § Streaming uploads). Stops at the first failed upload.
+    /// refuses the data (#62, docs/uploads.md § Held-open uploads). Stops at the first failed upload.
     ///
     /// `MTP_TEST_INTERLEAVE_UPLOADS` (default 1000) sets the count, `MTP_TEST_INTERLEAVE_GAP_MS`
     /// (default 20) the pause after each upload that lets the lister in. `MTP_TEST_INTERLEAVE_SPLIT=1`

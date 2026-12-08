@@ -822,7 +822,7 @@ impl Drop for UsbUploadEdit {
             // A dropped upload, or a stop whose clean-up failed: the next operation on this
             // session ends the edit (`Drop` can't send anything). Dropped, nobody holds the
             // handle, and a file cut short under its real name reads as a complete one, so it's
-            // deleted too: the one place the library deletes an upload (AGENTS.md § Partial-handle
+            // deleted too: the one place the library deletes an upload (docs/uploads.md § Partial-handle
             // contract).
             self.session
                 .defer_edit_close(self.handle, self.acknowledged, !self.handed_out);

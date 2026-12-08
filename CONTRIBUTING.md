@@ -145,8 +145,8 @@ A few things that might not be obvious:
   expected responses and verify sent commands.
 - **A small stable API**: new public items get a crate-root re-export, public enums and read-only structs get
   `#[non_exhaustive]`, and nothing typed by `nusb` goes in a stable signature. `transport::` and raw `nusb` access stay
-  behind the `unstable-raw` feature, and `just clippy-stable` checks that nothing stable needs it. `AGENTS.md`
-  ("Public surface and stability") has the reasoning.
+  behind the `unstable-raw` feature, and `just clippy-stable` checks that nothing stable needs it. `docs/stability.md`
+  has the reasoning.
 - **Pure fixes ship as patches**, so users get them with `cargo update`. Minors are for features and, before 1.0,
   breaking changes. `just semver` catches accidental breaks against the latest crates.io release.
 - **`VirtualDeviceConfig` stays literal-constructible**: every field is public and consumers build it with a struct

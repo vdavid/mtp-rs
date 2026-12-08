@@ -60,7 +60,7 @@ Ours (`claude-created`), no external reporter, but it changes what consumers see
 
 - Fixed along the way: a stopped Android upload made the next call time out (v0.38.1), and a call from another
   task landing between `SendObjectInfo` and `SendObject` made Android refuse the upload and wedged a Pixel.
-- Built: windowed uploads through Android's edit ops (0x95C2–0x95C5) (AGENTS.md § Paced uploads), and
+- Built: windowed uploads through Android's edit ops (0x95C2–0x95C5) (docs/uploads.md § Paced uploads), and
   a step-by-step `FileUpload` for apps with their own device lock. Spike and hardware numbers:
   `docs/specs/paced-uploads.md` (Pixel 9 Pro XL and Galaxy S23 Ultra, Samsung's closed server answered like AOSP).
 - **Default**: windows wherever they don't cost a date (#68's `KeepDates`): a windowed upload is dated at its last
@@ -93,13 +93,13 @@ Android 16 (BP2A.250605.031.A3).
 - **Cause**: the phone STALLs the CLASS_CANCEL control request, and `cancel_transfer` returned before draining, with
   the rest of the object in the pipe. `ReceiveStream::cancel` had also marked itself done without flagging recovery, so
   the next op read file bytes as its response (`got 45616`). Fix on branch `worktree-cancel-refused` (drain after a
-  refused cancel, stricter response detection, flag recovery on a failed cancel; see "Transfer cancellation" in
-  `AGENTS.md`).
+  refused cancel, stricter response detection, flag recovery on a failed cancel; see `crates/mtp-rs/src/transport/DETAILS.md`
+  § Transfer cancellation).
 - **First hardware run of that branch (2026-10-22, `fb7f840`)**: the cancel now returns `Ok`, but the next listing
   failed with "Transaction ID mismatch: expected 119, got 118", and every reopen after it read the previous command's
   leftovers ("expected Response container type (3), got 2"). So the closing reply of the cancelled download arrived
   after the drain stopped waiting. Fix: skip a reply whose ID is behind the current one (`is_stale_reply`, see
-  "In-session desync self-healing" in `AGENTS.md`).
+  `crates/mtp-rs/src/ptp/session/DETAILS.md` § In-session desync self-healing).
 - **Hardware-confirmed (2026-10-23, `d19ae00` = #44's head)**: on Linux the cancel test passes (cancelled at 24%,
   session healthy, full second download), read-only 13/13, destructive 6/6, and the >4 GiB round trip (4.36 GB, upload
   at 32 MB/s, download verified, 283 s), every open in 0.00–0.01 s. #44 rebase-merged and shipped in v0.34.2
@@ -115,7 +115,7 @@ Android 16 (BP2A.250605.031.A3).
   his app called `std::process::exit` 50 ms into a 4 MB `download_windowed` window. Every new process then failed its
   first command with `expected Response container type (3), got N` (N different each run): the phone kept sending
   the rest of the window, and each `OpenSession` read one 512-byte chunk as its reply. Fixed in v0.34.3: open drains
-  the pipe and retries when the reply doesn't parse (see "In-session desync self-healing" in `AGENTS.md`). He
+  the pipe and retries when the reply doesn't parse (see `crates/mtp-rs/src/ptp/session/DETAILS.md` § In-session desync self-healing). He
   suggested a PTP Device Reset at open too; declined, since it kills MTP on a Pixel. Not hardware-verified yet;
   asked him to rerun. Dropping a `WindowedDownload` between windows was fine (next listing 55 ms, re-download
   verified by SHA-256).
@@ -155,7 +155,7 @@ released by every other request, and a forward-only stream re-reads the prefix) 
   from the pacer, so with a consumer writing to disk 500 ms windows grew to ~6 s.
 - **Fix**: each window is one MTP partial read through WpdMtpDr's passthrough (`passthrough.rs`, research in
   `docs/specs/wpd-partial-reads.md`), the speed clock starts after the window opens, and a read-ahead body reports
-  its own device time. See AGENTS.md § Paced downloads and § Windows WPD backend.
+  its own device time. See crates/mtp-rs/src/mtp/DETAILS.md § Paced downloads and § Windows WPD backend.
 - **David's Pixel numbers** (1 GiB, a listing, a 4 MB photo, and a thumbnail between windows): every 8th window 138 s
   before, 33.8 s after (held open 28.9 s); every window, a stall then failure before, 60–70 s after. 20 cancels
   mid-window, no wedge.
@@ -234,7 +234,7 @@ only when the device rejects it with an error. An empty `Ok(_)` from the fast pa
 not a fallback trigger. 110× reduction in USB round-trips for root listing on the Kindle (2541 → 23). Tested end-to-end
 on the Kindle and on Pixel 9 Pro XL. `is_android()` no longer exists (`Capabilities` replaced it), and
 `Storage::list_objects_recursive` walks the tree via `collect_objects` on every device. Which errors count as "the
-device rejected it" is narrower now: see the root-listing quirk in `AGENTS.md`.
+device rejected it" is narrower now: see the root-listing quirk in `docs/device-quirks.md`.
 
 ### #10: Garmin Forerunner 955 quirk and split-receive bug fix (merged 2026-05-02)
 
@@ -272,7 +272,7 @@ tests, and detection of Garmin-style devices that expose a vendor-specific inter
   of `clap`/`serde`/`tokio`, even as optional deps.
 - Reverted the PR's switch to `PollWatcher` for the virtual device: it scans 20 times a second, forever, for every
   virtual-device user. The native watcher ran 10/10 green on macOS, so the flake it worked around was likely
-  environmental. If it comes back, the fix is the sentinel drain ("Test-time backing-dir drain" in `AGENTS.md`).
+  environmental. If it comes back, the fix is the sentinel drain (`crates/mtp-rs/src/transport/virtual_device/DETAILS.md` § Test-time backing-dir drain).
 - Split the 1,412-line `cli/mod.rs` into per-command modules.
 
 The root README credits Dmitry for the CLI.
@@ -376,7 +376,7 @@ already done (`mtp-mount` is a lib + bin, so a daemon is a second `[[bin]]`), an
 concentrated in what it calls service hardening (per-device mount lifecycle, unmounting cleanly when
 a device is yanked mid-transfer, the gvfs coexistence question it lists as open).
 
-The one piece that belonged upstream shipped here: `mtp::watch_devices()` (see AGENTS.md, "Watching
+The one piece that belonged upstream shipped here: `mtp::watch_devices()` (see `crates/mtp-rs/src/mtp/DETAILS.md`, "Watching
 for devices arriving and leaving"). It covers the proposal's hotplug step, and it's the piece every
 consumer would otherwise hand-roll.
 
@@ -390,15 +390,15 @@ and [Sphaira](https://github.com/ITotalJustice/sphaira) (open source, built on l
   `parent=0xFFFFFFFF` but put the containing storage ID in each root `ObjectInfo`'s parent field, so the root filter
   dropped every entry (DBI: 0 of 50 listed). The PR accepts the storage ID as a root parent. Follow-up `5ec2e5e`
   added the guard that the storage ID isn't itself an enumerated handle: on the recursive fallback path the handle set
-  is the whole storage, and a small storage ID like `0x00010001` can be a real folder's handle (see "Known device
-  quirks" in `AGENTS.md`).
+  is the whole storage, and a small storage ID like `0x00010001` can be a real folder's handle (see
+  `docs/device-quirks.md`).
 - **#22 → #23: one unreadable object hid its 49 siblings.** Sphaira answers `GetObjectInfo` with `GeneralError` for
   one root handle out of 50, and every collecting API failed the whole listing. @oenderg asked the design question in
   #22 before sending #23, which made `GeneralError` on `GetObjectInfo` skippable. Follow-ups: `e621922` (a folder where
   every handle fails is an error, never an empty folder), `613d4b9` (`ObjectListing::next` yields
   `ListingItem::Object`/`Skipped`, and `list_objects_detailed` became `collect_objects`), and `f8fb925`
   (`force_object_info_error`, so consumers can test it without a Switch). `ls` and `doctor` report skips. The rules
-  live in "Partially-readable folders" in `AGENTS.md`.
+  live in `crates/mtp-rs/src/mtp/DETAILS.md` § Partially-readable folders.
 
 Later evidence from #21: on the same card, DBI reads all 23 root objects while Sphaira reads 22 and skips one, so the
 object is fine and it's Sphaira that can't describe it (more in
@@ -452,7 +452,7 @@ camera as promised in #6. Two failure classes, both root-caused via the reporter
    The 2026-06-06 batch had a regression: the new STALL-recovery / reset paths called `clear_halt().await`, which panics
    on real hardware ("Awaiting blocking syscall without an async runtime"). nusb implements `clear_halt` as a blocking
    syscall; it must be `.wait()`-ed, not `.await`-ed (`control_in`/`control_out` are genuinely async and stay `.await`).
-   Fixed 2026-06-13, **confirmed on hardware 2026-06-20**. See the `clear_halt` gotcha in `AGENTS.md`.
+   Fixed 2026-06-13, **confirmed on hardware 2026-06-20**. See the `clear_halt` gotcha in `crates/mtp-rs/src/transport/CLAUDE.md`.
    
    Third batch (2026-06-20, on commit `3b01ed8`) confirmed all the above and surfaced two more, both camera-firmware
    behaviors rather than library bugs:
@@ -481,13 +481,13 @@ Last round (2026-07-05 retest, fixed 2026-07-07):
   test. Now only `1`/`true`/`yes`/`on` count as on.
 - The windowed-download test panicked because ranged, windowed, and resumable downloads required
   `GetPartialObject64`, which this camera doesn't advertise. Fixed by falling back to the 32-bit `GetPartialObject`
-  (see "Resumable (offset) streaming downloads" in `AGENTS.md`).
+  (see `crates/mtp-rs/src/mtp/DETAILS.md` § Resumable (offset) streaming downloads).
 
 **Final run 2026-07-12** (release build, commit `b2cc7ee`): 17 passed, 0 failed. Closed 2026-08-10.
 
 Upstream: @juleskers filed [nusb#212](https://github.com/kevinmehall/nusb/issues/212) for the `.await`-vs-`.wait`
 footgun (awaiting a blocking nusb `MaybeFuture` panics at runtime instead of failing to compile). Our side is handled
-(see the `clear_halt` gotcha in `AGENTS.md`); the upstream issue may make it a compile error eventually.
+(see the `clear_halt` gotcha in `crates/mtp-rs/src/transport/CLAUDE.md`); the upstream issue may make it a compile error eventually.
 
 Note: the reporter's retest cycles can take weeks ("days/weeks/months"), so bundle asks into single well-aimed
 comments.
@@ -503,7 +503,7 @@ you pick"), so on the fixed code the retry would never fire. Fixed in `6457169` 
 **Android had the same bug**: the old "Android can't create in the storage root, use `Download/`" guidance was this,
 confirmed by a pre/post-fix A/B on a Pixel 9 Pro XL (2026-08-10). @oenderg re-tested `main` at `78233fd` on both
 responders (create a folder, upload 4 KiB, SHA-256 readback, delete) with no storage-ID retry needed, and #21 closed on
-2026-08-11. Don't unify `SEND_ROOT` with `ROOT`: `MoveObject`/`CopyObject` spell the same root `0` (see `AGENTS.md`).
+2026-08-11. Don't unify `SEND_ROOT` with `ROOT`: `MoveObject`/`CopyObject` spell the same root `0` (see `docs/device-quirks.md`).
 
 ### #29: Reuse an existing PTP session for the Teenage Engineering TP-7 (merged 2026-08-28, shipped in v0.32.0)
 
@@ -517,7 +517,7 @@ the crate.
 **The merge waited for hardware evidence**: the contributor's first TP-7 smoke test never ran (most likely
 `ptpcamerad` holding the interface). @worm-emoji then delivered an A/B on firmware 2.5.7 / MTP 1.1.11: with reuse off,
 the second process found the recorder in `audio-midi` mode; with reuse on, consecutive processes stayed in `mtp` mode.
-Details in "Known device quirks" in `AGENTS.md`.
+Details in `docs/device-quirks.md`.
 
 ### #32: `get` downloads whole folders (merged 2026-09-12)
 
@@ -588,7 +588,7 @@ We built on top of their commit (kept as-is) on a local branch, 2026-10-23: move
 added virtual-device support (on by default), a `use_object_prop_list(false)` opt-out and CLI `--no-prop-list`, and a
 read-only hardware comparison test plus `examples/list_speed.rs`. Then dropped the "all properties" request
 entirely: on a Pixel 9 Pro XL it took 3.2 s before being declined in a PNG folder (AOSP picks the group from the
-first child's format), so listings now always ask one property at a time. Design: `AGENTS.md` § Folder listings via
+first child's format), so listings now always ask one property at a time. Design: `crates/mtp-rs/src/mtp/backend/DETAILS.md` § Folder listings via
 `GetObjectPropList`. Hardware-checked read-only on 2026-10-23 on a Pixel 9 Pro XL (4–12× faster) and a Galaxy S23
 Ultra (3,248 photos in 0.40 s against 5.5 s), fields identical apart from Android's `created` and image size. Landed by
 fast-forward, so the PR shows as merged with their commit intact; released as lib 0.34.0 and CLI 0.10.0 the same day.
@@ -676,19 +676,19 @@ contribution) cuts a container longer than the read into `max_size` pieces at th
 - **The author's sandbox couldn't run USB enumeration or the CLI subprocess tests**; we ran `just` before merging
   (green apart from the known `fs_watcher` load flake, which failed the same way on `main`). They disclosed AI
   assistance in the PR body.
-- Rebase-merged with authorship kept; ships in the next release. Follow-up docs (AGENTS.md § Paced downloads no longer
+- Rebase-merged with authorship kept; ships in the next release. Follow-up docs (crates/mtp-rs/src/mtp/DETAILS.md § Paced downloads no longer
   claims a window is always one chunk) landed separately.
 
 ### #81: `known_devices` for `ptp::PtpDevice` (merged 2026-12-02)
 
-PR #81 by [@kelchm](https://github.com/kelchm): `PtpDevice` hardcoded the default USB scan, so a `ptp::` consumer with a vendor-class device (non-standard descriptors) could only open it through `unstable-raw`, a stable-core gap by AGENTS.md's own rule. Added `PtpDevice::list_devices_with_known` and `PtpDeviceBuilder` (`timeout`, `known_devices`, `open_first`/`open_by_location`/`open_by_serial`), mirroring `MtpDeviceBuilder` one for one; the old opens delegate to the builder.
+PR #81 by [@kelchm](https://github.com/kelchm): `PtpDevice` hardcoded the default USB scan, so a `ptp::` consumer with a vendor-class device (non-standard descriptors) could only open it through `unstable-raw`, a stable-core gap by `docs/stability.md`'s own rule. Added `PtpDevice::list_devices_with_known` and `PtpDeviceBuilder` (`timeout`, `known_devices`, `open_first`/`open_by_location`/`open_by_serial`), mirroring `MtpDeviceBuilder` one for one; the old opens delegate to the builder.
 
 - **Evidence**: a vendor-class device that `list_devices()` misses was found and opened through the builder on Linux and macOS with default features only; on Windows it matched and the open failed as expected (WPD-bound, not WinUSB). Pixel 6a `test_ptp_device` passed.
 - **Review**: additive (`just semver` clean), so it shipped in a minor (0.41.0) after #80 went out alone as 0.40.1. Its changelog line had landed under the released 0.39.0 (branched before it); moved in the follow-up. We then deprecated `PtpDevice::open_*_with_timeout` in favor of the builder, for removal at 1.0. Rebase-merged with authorship kept.
 
 ### #80: Buffered receives fail on a trailing zero-length packet (merged 2026-12-02)
 
-PR #80 by [@kelchm](https://github.com/kelchm): `execute_with_receive` and session-less `GetDeviceInfo` failed with `Empty response` when a data container's last read exactly filled the 64 KiB buffer, because the ZLP that ends the phase then arrives as its own empty read. Extracted a shared `ContainerReader` that skips one such read and keeps every other empty read an error (AGENTS.md § Receiving data containers).
+PR #80 by [@kelchm](https://github.com/kelchm): `execute_with_receive` and session-less `GetDeviceInfo` failed with `Empty response` when a data container's last read exactly filled the 64 KiB buffer, because the ZLP that ends the phase then arrives as its own empty read. Extracted a shared `ContainerReader` that skips one such read and keeps every other empty read an error (`crates/mtp-rs/src/ptp/session/DETAILS.md` § Receiving data containers).
 
 - **Evidence**: hardware A/B on a Pixel 6a (macOS/nusb, read-only `read_range`): 65,524 / 131,060 / 1,048,564 bytes failed before (next op 307–309 ms, a recovery drain) and matched a streaming download after; neighbor sizes fine both ways. Read-only integration suite 13/13.
 - **Review**: correct in USB terms (a ZLP only shows up as its own read when the buffer is full), one test per rejected case, merged clean onto `main` with the `ptp::` tests and clippy green. No API change, so patch-eligible. Rebase-merged with authorship kept.
@@ -706,7 +706,7 @@ Ours (`claude-created`, `needs-decision` when opened). A windowed upload is date
 nothing can set the date afterwards; a held-open one keeps it on a Pixel; a Galaxy S23 Ultra drops it either way.
 
 - **Decided**: David's option (a), "dates win": `UploadPacing::KeepDates` is the default (held open when the upload
-  carries a date and the device keeps dates, windows otherwise), learned per session. AGENTS.md § Paced uploads.
+  carries a date and the device keeps dates, windows otherwise), learned per session. docs/uploads.md § Paced uploads.
 - **Hardware**: verified on a Pixel 9 Pro XL (2026-11-12, M1 Max host, `test_default_upload_pacing_keeps_dates`
   and a CLI `put`, verdict `Kept`) and a Galaxy S23 Ultra (2026-12-08, M3 Max host, same test, verdict `Dropped`,
   windows from the second dated upload on). The S23 refuses `SetObjectPropValue(DateModified)` with 0xA80A like the
@@ -724,18 +724,18 @@ Reporter: [@IoSonoPiero](https://github.com/IoSonoPiero), EyeCanSee on mtp-rs 0.
 MIUI 14.0.5) with a SanDisk SD card, Fedora 45, kernel 7.3, USB.
 
 - **The hang was ours**: `cancel_transfer`'s interrupt drain waited for the endpoint lock a pending `next_event`
-  holds, so every cancel and every recovery hung while an app read events. Fixed with `try_lock` (AGENTS.md
+  holds, so every cancel and every recovery hung while an app read events. Fixed with `try_lock` (`crates/mtp-rs/src/transport/DETAILS.md`
   § Transfer cancellation); reproduced and verified on a Pixel 9 Pro XL with
   `test_cancel_mid_window_while_listening_for_events`. This also explains their "the session never came back"
   during long copies with the listener running.
 - **Long copies**: Android runs the whole copy in the transaction (6 GB ~62 s, 2 GB to the SD card ~115 s). They
   asked for a per-call timeout; David chose a per-device `AnswerWait` with no deadline by default, and the next
-  operation waits for an answer still owed on Android (AGENTS.md § Answers the device gives only when it's done).
+  operation waits for an answer still owed on Android (`crates/mtp-rs/src/ptp/session/DETAILS.md` § Answers the device gives only when it's done).
   Deletes of big folders got the same treatment. Their workaround (time out, poll, skip the late reply) can go.
 - Hardware: on a Pixel 9 Pro XL with a 1 s bulk timeout, a 1 GiB copy (9 s) completed, and a listing after a
   dropped copy waited for it and ran. **Reporter confirmed on the Redmi with 0.42.0** at the defaults, listener
   running: 6 GiB internal copy 60 s, 4000 MiB copy and move to the FAT32 card ~218 s, a dropped copy to the card
-  waited for by the next listing (numbers in AGENTS.md § Answers the device gives only when it's done).
+  waited for by the next listing (numbers in `crates/mtp-rs/src/ptp/session/DETAILS.md` § Answers the device gives only when it's done).
 
 ## Device quirks reference
 
@@ -770,7 +770,7 @@ Cross-cutting summary of every quirk currently handled or known. Sorted by devic
 | Switch responders (DBI, Sphaira) | Root objects report the containing storage ID as their parent                                                                              | Root filter accepts the storage ID, unless it's also an enumerated handle            | #20 (@oenderg, 2026-08-08)           |
 | Sphaira (Nintendo Switch)    | `GetObjectInfo` fails with `GeneralError` for one handle in an otherwise readable folder                                                       | `collect_objects` skips it and reports it in `skipped`; all-skipped is still an error | #22 / #23 (@oenderg, 2026-08-08)     |
 | Teenage Engineering TP-7     | Keeps its session across host processes; `CloseSession` makes it leave MTP mode                                                                | Opt-in `MtpDeviceBuilder::reuse_existing_session(0xBAAA_AAAD)`                       | #29 (@worm-emoji, 2026-08-26)        |
-| Xiaomi POCO X7 Pro (HyperOS)  | Declines `GetObjectPropList` for "all properties" with 0xA801 in most folders; serves single properties; valueless `DateCreated` as data type 0 | Per-property listing (we never ask "all", see AGENTS.md); Undefined values skipped | #45 (@IoSonoPiero, 2026-10-22) |
+| Xiaomi POCO X7 Pro (HyperOS)  | Declines `GetObjectPropList` for "all properties" with 0xA801 in most folders; serves single properties; valueless `DateCreated` as data type 0 | Per-property listing (we never ask "all", see `crates/mtp-rs/src/mtp/backend/DETAILS.md`); Undefined values skipped | #45 (@IoSonoPiero, 2026-10-22) |
 | Windows WPD (POCO X7 Pro)    | The driver returns MTP response codes wrapped as `FACILITY_ITF` HRESULTs (`0x8004_2009` for `InvalidObjectHandle` on a deleted handle) | `map_hresult` unwraps them and maps them like the USB backend (#42, v0.33.2) | #41 (@IoSonoPiero, 2026-10-21) |
 | Xiaomi POCO X6 Pro (Linux) | STALLs the SIC CLASS_CANCEL control request, keeps sending the object, and sends the cancelled transfer's closing reply late | Drain after a refused cancel; skip a reply with an earlier transaction ID (#44, v0.34.2) | #43 (@IoSonoPiero, 2026-10-22) |
 | Samsung Galaxy A57 (Linux) | A cancel soon after a reset: CLASS_CANCEL times out and the phone stays silent until a replug | A timed-out CLASS_CANCEL continues to the wedge check and ends in `DeviceReset` (v0.36.2). The error is right now, but a second cancel soon after a reset still needs a replug (rerun, 2026-10-30) | #43 (@IoSonoPiero, 2026-10-25) |

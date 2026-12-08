@@ -24,9 +24,10 @@
 #     udeps        - Find unused dependencies (requires nightly + cargo-udeps)
 #     semver       - Catch accidental API breaks against the latest crates.io release
 #                    (requires cargo-semver-checks)
+#     docs-budget  - Keep AGENTS.md and every CLAUDE.md under their word caps
 #
 #   Composite commands:
-#     check        - Run fast checks: fmt-check, clippy, clippy-stable, test, test-all, doc (default)
+#     check        - Run fast checks: fmt-check, clippy, clippy-stable, test, test-all, doc, docs-budget (default)
 #     check-all    - Run all checks including MSRV, audit, deny, and semver
 #     fix          - Auto-fix formatting and clippy warnings
 #
@@ -185,12 +186,35 @@ semver:
     @cargo semver-checks --package mtp-rs --default-features
     @echo "[+] Semver check passed"
 
+# Keep the agent docs lean: AGENTS.md loads in every agent session and subagent, and a
+# CLAUDE.md loads whenever an agent works in its directory. Depth goes in DETAILS.md
+# (AGENTS.md § Docs). Lower a cap when the docs shrink; raising one needs a reason.
+docs-budget:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "[*] Checking agent doc sizes..."
+    fail=0
+    words=$(wc -w < AGENTS.md | tr -d ' ')
+    if [ "$words" -gt 1200 ]; then
+        echo "[!] AGENTS.md has $words words (cap 1,200). Move depth to a DETAILS.md or docs/ and add a router line."
+        fail=1
+    fi
+    while IFS= read -r f; do
+        w=$(wc -w < "$f" | tr -d ' ')
+        if [ "$w" -gt 600 ]; then
+            echo "[!] $f has $w words (cap 600, aim 300–400). Move depth to its DETAILS.md."
+            fail=1
+        fi
+    done < <(find crates -name CLAUDE.md -not -path '*/target/*')
+    [ "$fail" -eq 0 ] && echo "[+] Agent docs within budget"
+    exit "$fail"
+
 # ==============================================================================
 # Composite Commands
 # ==============================================================================
 
-# Run fast checks: fmt-check, clippy (with and without unstable-raw), test (default and all features), doc
-check: fmt-check clippy clippy-stable test test-all doc
+# Run fast checks: fmt-check, clippy (with and without unstable-raw), test (default and all features), doc, docs-budget
+check: fmt-check clippy clippy-stable test test-all doc docs-budget
     @echo ""
     @echo "[+] All fast checks passed!"
 

@@ -6,7 +6,7 @@
 //! what a stop does are decided once for every backend. A backend provides
 //! [`MtpBackend::upload`] (one held-open transfer) and, where it can,
 //! [`MtpBackend::begin_windowed_upload`] and the [`UploadBody`] it returns (today the USB backend,
-//! through Android's edit operations). Why, and the hardware numbers: AGENTS.md § Paced uploads
+//! through Android's edit operations). Why, and the hardware numbers: docs/uploads.md § Paced uploads
 //! and `docs/specs/paced-uploads.md`.
 //!
 //! Both kinds of transfer read the caller's chunks from a channel, so a transfer in flight can

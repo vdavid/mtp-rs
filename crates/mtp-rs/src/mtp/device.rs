@@ -208,7 +208,7 @@ impl MtpDevice {
     /// What this device supports (backend-neutral capabilities).
     ///
     /// Replaces the old per-operation accessors. Advertised support can still be wrong on some
-    /// devices (see the Fujifilm quirk in `AGENTS.md`), so treat these as a strong hint.
+    /// devices (see the Fujifilm quirk in `docs/device-quirks.md`), so treat these as a strong hint.
     #[must_use]
     pub fn capabilities(&self) -> &Capabilities {
         self.backend.capabilities()

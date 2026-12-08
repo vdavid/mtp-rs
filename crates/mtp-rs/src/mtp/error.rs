@@ -22,7 +22,7 @@ pub enum Error {
     ///
     /// Notably Android's MediaProvider re-keys object IDs across a media rescan, so a cached handle
     /// can be silently invalidated. The fix is to re-list the parent, re-resolve, and retry once —
-    /// not to treat it as a hard not-found. See `AGENTS.md`.
+    /// not to treat it as a hard not-found. See `docs/device-quirks.md`.
     #[error("stale object handle (device re-keyed it; re-list and retry)")]
     StaleHandle,
 
@@ -136,7 +136,7 @@ pub enum Error {
     ///
     /// Why the library refuses rather than letting the device decide: Android answers such a copy
     /// with OK and a bogus handle, and writes the source over the existing file without truncating
-    /// it (issue #59, `AGENTS.md` § Known device quirks).
+    /// it (issue #59, `docs/device-quirks.md`).
     #[error("an object with that name already exists in the destination folder")]
     AlreadyExists,
 

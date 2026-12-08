@@ -133,7 +133,7 @@ $B --backends mtp-rs --operations list_during_windowed --windows 8,32 --warmup 1
 
 The bench runs mtp-rs only there, through the WPD backend (`mtp::backend::wpd`), with no flag: libmtp isn't built on Windows. Every operation works:
 
-- `download`, `stream`, `paced`, `windowed`, `list`, and the `list_during` family go through WPD as they do through USB elsewhere. Paced and windowed downloads are real MTP partial reads through the driver's passthrough where it allows them (see `AGENTS.md` § Windows WPD backend).
+- `download`, `stream`, `paced`, `windowed`, `list`, and the `list_during` family go through WPD as they do through USB elsewhere. Paced and windowed downloads are real MTP partial reads through the driver's passthrough where it allows them (see `crates/mtp-rs/src/mtp/backend/wpd/DETAILS.md`).
 - `upload` works but goes out **in one piece**: WPD has no windowed uploads, while the Mac run's mtp-rs uploads went in windows. The header's `Uploads:` line says which, so compare upload rows across the two with that in mind.
 
 **Build** with the MSVC toolchain (the GNU one breaks on a non-ASCII profile path). For a machine with no toolchain, link the C runtime statically so the binaries run without the Visual C++ runtime installed, and pass `--target` so the flag stays off build scripts:
