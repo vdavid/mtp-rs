@@ -14,6 +14,15 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-09
+
+Library `0.43.1` and CLI `0.13.3`. Two pure fixes from [@kelchm](https://github.com/kelchm), so `^0.43` users get them through `cargo update`.
+
+### Fixed
+
+- **[lib] Sends that end exactly on a USB packet boundary no longer hang** (#85). A bulk transfer that fills its last 512-byte packet (1,024 on USB 3) has to end with a zero-length packet, or the device keeps waiting for more data. Only streamed uploads sent one, so creating a folder with a 221-character name on a Pixel 6a timed out, and on devices with `split_header_data` (Garmin) a file whose size was a multiple of 512 bytes failed with `NoAnswerAfterData`. Every send now ends right, and split mode streams its payload as one transfer. Hardware-verified on a Pixel 6a and a vendor-class device.
+- **[lib] Driverless vendor-class devices open on macOS when they attach unconfigured** (#86). Such a device, found through `known_devices`, failed to open with "device is not configured". The library now sets an MTP-capable configuration before claiming the interface. Hardware-verified on two devices.
+
 ## [0.43.0] - 2026-12-08
 
 Library `0.43.0` and CLI `0.13.2`. The default upload pacing learns whether a phone keeps dates in windowed uploads, so big dated uploads to such a phone no longer hold it busy for the whole file. No API change (`just semver` clean); a minor because it changes what the default does. The CLI's `put` gets the same behavior.
