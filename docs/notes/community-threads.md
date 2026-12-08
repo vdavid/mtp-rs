@@ -68,7 +68,8 @@ MIUI 14.0.5) with a SanDisk SD card, Fedora 45, kernel 7.3, USB.
   asked for a per-call timeout; David chose a per-device `AnswerWait` with no deadline by default, and the next
   operation waits for an answer still owed on Android (AGENTS.md § Answers the device gives only when it's done).
   Deletes of big folders got the same treatment. Their workaround (time out, poll, skip the late reply) can go.
-- Not tried on hardware yet: a real copy past 30 s.
+- Hardware: on a Pixel 9 Pro XL with a 1 s bulk timeout, a 1 GiB copy (9 s) completed, and a listing after a
+  dropped copy waited for it and ran. Not tried: a copy past the default 30 s.
 
 ### #62: Keep the device browsable during uploads (opened 2026-11-08, our own)
 

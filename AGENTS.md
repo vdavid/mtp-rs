@@ -912,7 +912,12 @@ Android phone runs a whole copy inside the transaction (AOSP `doCopyObject`): a 
   CLASS_CANCEL (#54), and its server wouldn't read one mid-copy. Elsewhere (cameras, GPS units)
   recovery still cancels the transaction, which stops the device for real.
 - Tests: `transport/virtual_device/long_operation_tests.rs`, with
-  `VirtualDeviceConfig::long_operation_answer_delay`. Not hardware-verified with a long copy yet.
+  `VirtualDeviceConfig::long_operation_answer_delay`. **Hardware-verified on a Pixel 9 Pro XL**
+  (macOS/nusb, 2026-12-08, `test_long_copy_outlasting_the_bulk_timeout`, copies on a session with
+  a 1 s bulk timeout): a 1 GiB copy took 9.0 s and completed; after a copy dropped at 300 ms, the
+  listing waited 13.7 s for the phone to finish, then returned the copy, and the session stayed in
+  step. Run its setup at the usual timeout: a 1 s one cut a 1 GiB upload mid-write, and the phone
+  then needed a replug.
 
 ## Streaming uploads (USB bulk transfer details)
 

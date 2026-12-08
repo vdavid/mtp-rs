@@ -2892,11 +2892,13 @@ mod destructive {
     /// dropped one waits for its answer instead of timing out behind it (#79).
     ///
     /// Android runs a whole copy inside the transaction. Rather than a copy past 30 s (many
-    /// GB), run it with a short bulk timeout, which a 1 GiB copy outlasts on a phone:
+    /// GB), the copies run on a second session with a short bulk timeout
+    /// (`MTP_TEST_LONG_COPY_TIMEOUT_MS`, 1,000 by default), which a 1 GiB copy outlasts on a
+    /// phone. The upload and folders are made first at the usual timeout: a 1 s bulk timeout is
+    /// too short for an upload's own writes.
     ///
     /// ```sh
-    /// MTP_TEST_LONG_COPY=1 MTP_TEST_TIMEOUT_SECS=1 cargo test -p mtp-rs --test integration \
-    ///     long_copy -- --ignored --nocapture
+    /// MTP_TEST_LONG_COPY=1 cargo test -p mtp-rs --test integration long_copy -- --ignored --nocapture
     /// ```
     ///
     /// Writes the file three times over (`MTP_TEST_LONG_COPY_SIZE` bytes, 1 GiB by default), and
@@ -2909,48 +2911,77 @@ mod destructive {
             tlog!("SKIPPING: set MTP_TEST_LONG_COPY=1 (writes 3x MTP_TEST_LONG_COPY_SIZE bytes)");
             return;
         }
-        let size = std::env::var("MTP_TEST_LONG_COPY_SIZE")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .filter(|&s| s > 0)
-            .unwrap_or(1024 * 1024 * 1024);
-        let Some((_device, storage, folder)) = setup_with_writable_folder().await else {
-            return;
+        let env_u64 = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .filter(|&s| s > 0)
         };
-        let tag = std::process::id();
-        let source = PatternStream {
-            offset: 0,
-            total: size,
-            chunk_size: 1024 * 1024,
+        let size = env_u64("MTP_TEST_LONG_COPY_SIZE").unwrap_or(1024 * 1024 * 1024);
+        let copy_timeout = std::time::Duration::from_millis(
+            env_u64("MTP_TEST_LONG_COPY_TIMEOUT_MS").unwrap_or(1000),
+        );
+
+        let (file, first, second, folder) = {
+            let Some((_device, storage, folder)) = setup_with_writable_folder().await else {
+                return;
+            };
+            let tag = std::process::id();
+            let source = PatternStream {
+                offset: 0,
+                total: size,
+                chunk_size: 1024 * 1024,
+            };
+            let started = Instant::now();
+            let file = storage
+                .upload(
+                    Some(folder),
+                    NewObjectInfo::file(format!("mtp-rs-long-copy-{tag}.bin"), size),
+                    source,
+                )
+                .await
+                .expect("upload the file to copy");
+            tlog!(
+                "Uploaded {} bytes in {:.1} s",
+                size,
+                started.elapsed().as_secs_f64()
+            );
+            let first = storage
+                .create_folder(Some(folder), &format!("mtp-rs-long-copy-a-{tag}"))
+                .await
+                .expect("create the first destination");
+            let second = storage
+                .create_folder(Some(folder), &format!("mtp-rs-long-copy-b-{tag}"))
+                .await
+                .expect("create the second destination");
+            (file, first, second, folder)
         };
-        let file = storage
-            .upload(
-                Some(folder),
-                NewObjectInfo::file(format!("mtp-rs-long-copy-{tag}.bin"), size),
-                source,
-            )
+
+        // Android keeps handles across sessions of one server, so they carry over.
+        let device = MtpDevice::builder()
+            .timeout(copy_timeout)
+            .open_first()
             .await
-            .expect("upload the file to copy");
-        let first = storage
-            .create_folder(Some(folder), &format!("mtp-rs-long-copy-a-{tag}"))
+            .expect("reopen with the short timeout");
+        let storage = device
+            .storages()
             .await
-            .expect("create the first destination");
-        let second = storage
-            .create_folder(Some(folder), &format!("mtp-rs-long-copy-b-{tag}"))
-            .await
-            .expect("create the second destination");
+            .expect("storages")
+            .into_iter()
+            .next()
+            .expect("a storage");
 
         let outcome = async {
             let started = Instant::now();
             let copy = storage.copy_object(file, first, None).await;
             tlog!(
-                "Copy took {:.2} s (bulk timeout {:.0} s): {:?}",
+                "Copy took {:.2} s (bulk timeout {:.1} s): {:?}",
                 started.elapsed().as_secs_f64(),
-                crate::test_timeout().as_secs_f64(),
+                copy_timeout.as_secs_f64(),
                 copy
             );
             copy.expect("a copy past the bulk timeout completes");
-            if started.elapsed() <= crate::test_timeout() {
+            if started.elapsed() <= copy_timeout {
                 tlog!("WARNING: the copy beat the bulk timeout, so this run proves little");
             }
 
