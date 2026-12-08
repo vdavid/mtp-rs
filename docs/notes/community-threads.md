@@ -77,9 +77,9 @@ Ours (`claude-created`), no external reporter, but it changes what consumers see
   0.42.0): every test passed, no wedge, including a windowed upload to a FAT32 SD card from EyeCanSee's own code
   (`start_upload` + `MaxWindowTime`, its app lock held only while `holds_session()`), 512 MiB and 4,000 MiB,
   median call wait ~1.6–1.7 s. Their finding that windows keep dates on this phone led to the probe above; they
-  asked for it. Numbers in `docs/specs/paced-uploads.md` § Redmi Note 9 Pro. Their POCO X6 Pro wasn't run. Owed:
-  the same dates test on the Redmi with the probe (expect the 48 MiB step windowed, date kept), then a reply and
-  closing #62.
+  asked for it. Numbers in `docs/specs/paced-uploads.md` § Redmi Note 9 Pro. Their POCO X6 Pro wasn't run. They then
+  ran the dates test from `05a54c9` with the probe: the 48 MiB step went windowed and kept 2019, no probe file
+  left. Left: release it (0.42.1) and close #62.
 
 ### #43: POCO X6 Pro 5G results, a Linux cancel wedge, and a WPD wait (opened 2026-10-22)
 

@@ -360,7 +360,9 @@ mtp-rs 0.42.0, tests in `Download/mtp42-prova`. No wedge anywhere.
   2019, no probe file left.
 - **CLI `put`** of a 48 MiB file dated 2019 with `RUST_LOG=mtp_rs::mtp::upload=debug`: the log showed the probe
   answering `Dropped`, then the held-open read-back `Kept`; `ls -l` showed 2019-06-14 10:23; no probe file left.
-- Still owed: the Redmi side (the same test there should go windowed for the 48 MiB step and keep 2019).
+- **Redmi Note 9 Pro** (reporter, Linux/nusb, 2026-12-08, rev `05a54c9`, in `Download`): the same test went
+  held, held, windowed, windowed, every dated upload read back 2019-06-14 12:23 (phone-local), "Windowed uploads
+  keep dates: true", and adb showed no probe file left. So the probe tells the two kinds of phone apart.
 
 ## Desk research
 

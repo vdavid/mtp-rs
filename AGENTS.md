@@ -705,7 +705,8 @@ stream uploads and the step-by-step one follow the same rule):
   between the read-back and the delete leaves the one-byte file. **Hardware-verified on a Pixel 9 Pro
   XL** (macOS/nusb, 2026-12-08, `test_default_upload_pacing_keeps_dates` and a CLI `put` of a 48 MiB
   file dated 2019 with `RUST_LOG=mtp_rs::mtp::upload=debug`: probe `Dropped`, upload held open, date
-  kept, no probe file left).
+  kept, no probe file left), **and on a Redmi Note 9 Pro** (reporter, Linux/nusb, 2026-12-08, `05a54c9`,
+  the same test: held, held, windowed, windowed, every date 2019, `Kept`, no probe file left per adb).
 - **Consequence for stops**: an undated default upload to Android is windowed, so a stop returns
   `UploadError::partial: Some` (a clean prefix), where a held-open one gives `None`. Tests of the held-open
   stop path pass `UploadPacing::HeldOpen` explicitly.

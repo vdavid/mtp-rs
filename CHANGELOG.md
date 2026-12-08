@@ -16,7 +16,7 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ### Changed
 
-- **[lib] Big dated uploads go in windows, date and all, on phones that keep dates in windowed uploads** (#62). The default `UploadPacing::KeepDates` held every dated upload open where the phone keeps held-open dates, so a big dated copy kept the phone busy for the whole file. A Redmi Note 9 Pro keeps the date in windows too. Now, before the first dated upload of 32 MiB or more in a session, the library uploads a one-byte hidden file (`.mtp-rs-date-probe-…`) in one window, reads its date back, and deletes it. If the date survived, dated uploads go in windows for the rest of the session. A Pixel 9 Pro XL answers that windows lose the date, so nothing changes there (hardware-verified). New `VirtualDeviceConfig::windowed_uploads_keep_dates` models such a phone.
+- **[lib] Big dated uploads go in windows, date and all, on phones that keep dates in windowed uploads** (#62). The default `UploadPacing::KeepDates` held every dated upload open where the phone keeps held-open dates, so a big dated copy kept the phone busy for the whole file. A Redmi Note 9 Pro keeps the date in windows too. Now, before the first dated upload of 32 MiB or more in a session, the library uploads a one-byte hidden file (`.mtp-rs-date-probe-…`) in one window, reads its date back, and deletes it. If the date survived, dated uploads go in windows for the rest of the session. A Pixel 9 Pro XL answers that windows lose the date, so nothing changes there; the Redmi answers that windows keep it, and its big dated uploads go in windows with their dates (both hardware-verified). New `VirtualDeviceConfig::windowed_uploads_keep_dates` models such a phone.
 
 ### Fixed
 
