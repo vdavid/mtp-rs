@@ -83,10 +83,17 @@ Ours (`claude-created`), no external reporter, but it changes what consumers see
 - **Default**: windows wherever they don't cost a date (#68's `KeepDates`): a windowed upload is dated at its last
   write on Android. A Galaxy S23 Ultra loses the date on every upload, held open included, so a Samsung user
   reporting wrong dates is #68 too, not a regression.
-- **What a consumer will notice with windows on**: a stopped upload leaves a clean prefix and
+- Shipped in v0.39.0 (2026-12-02), windows on by default for undated uploads.
+- **What a consumer notices on a windowed upload**: a stopped upload leaves a clean prefix and
   `UploadError::partial: Some`, where a held-open one to Android leaves nothing; a dropped one is deleted by the
-  next call. Cmdr needs a heads-up before it opts in.
-- Not tried yet: the POCO (HyperOS) and any phone on Windows (WPD keeps `Commit`).
+  next call.
+- **Windows (WPD) keeps `Commit`**, so an upload there still holds the phone for the whole file: the passthrough
+  can't carry writes (the driver caches object properties, `docs/specs/wpd-partial-reads.md`).
+- **Offer to test, unanswered** (@IoSonoPiero, 2026-11-26, written on 0.38.1): a Redmi Note 9 Pro (Android 12,
+  MIUI 14.0.5, SD card) and a POCO X6 Pro (HyperOS), on Linux and Windows. EyeCanSee copies files of 32 MB+ between
+  internal storage and the card through the host (paced download, then upload), so its upload half is where #62
+  helps. If it sends the file's date, `KeepDates` holds that upload open until the session learns the phone drops
+  dates; an explicit `MaxWindowTime` keeps it windowed. Not tried yet on any Xiaomi, nor to an SD card's storage.
 
 ### #68: Uploads to Android can lose the file's modification date (opened 2026-11-11, our own)
 
@@ -96,7 +103,8 @@ nothing can set the date afterwards; a held-open one keeps it on a Pixel; a Gala
 - **Decided**: David's option (a), "dates win": `UploadPacing::KeepDates` is the default (held open when the upload
   carries a date and the device keeps dates, windows otherwise), learned per session. AGENTS.md § Paced uploads.
 - **Hardware**: verified on a Pixel 9 Pro XL (2026-11-12, M1 Max host, `test_default_upload_pacing_keeps_dates`
-  and a CLI `put`). **The Galaxy S23 Ultra run of that test is still owed** (expect "keeps upload dates: false").
+  and a CLI `put`, verdict `Kept`) and a Galaxy S23 Ultra (2026-12-08, M3 Max host, same test, verdict `Dropped`,
+  windows from the second dated upload on). Samsung's answer to `SetObjectPropValue(DateModified)` is still untried.
 - **Upstream AOSP patch**: `SetObjectPropValue(DateModified)` sets the file's date,
   [bug 584828271](https://issuetracker.google.com/issues/584828271),
   [change 4435411](https://android-review.googlesource.com/c/platform/frameworks/base/+/4435411). Host order with it:
@@ -188,15 +196,6 @@ released by every other request, and a forward-only stream re-reads the prefix) 
   30.7 s (99.6%) for a stream reopen. The 1 GB copy while browsing: 43.9 s (23 MB/s, 101 calls, at most 1.1 s wait)
   with thumbnails to make, 33.3 s (30 MB/s) cached. SHA-256 matched. They called it fixed; David said he'd keep the
   issue open until these numbers arrived, so it's ready to close.
-
-### #62: Keep the device browsable during uploads (opened 2026-11-08)
-
-Our own issue (David): paced downloads free the session between windows, but an upload is one `SendObject` (USB) or
-one `Commit` (WPD), so a big copy to a phone blocks every listing. Two fixes from the research shipped in v0.38.1: a
-stopped Android upload no longer times out the next call (AGENTS.md § Ending an upload that stopped partway), and
-`UploadError::partial` is `None` on Android, which deletes the half-written file. Another call landing between an
-upload's two phases is fixed on `main` too. Paced uploads through AOSP's edit ops (0x95C2–0x95C5) work on a Pixel;
-evidence and open design questions in `docs/specs/paced-uploads.md`.
 
 ## Closed and merged
 

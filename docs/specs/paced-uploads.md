@@ -16,8 +16,8 @@ uploads; this doc keeps the evidence. Decisions (David, 2026-11-11):
   first held-open upload dated more than three days from now (no device list); a Pixel keeps them, a Galaxy S23
   Ultra drops them, so Samsung gets windows from its second dated upload on. An explicit pacing always wins.
   Windows lose the file's date on Android, and nothing can set it afterwards (§ Dates (#68)). The matching
-  rule and its tolerances are in AGENTS.md § Paced uploads. Hardware-verified on the Pixel
-  (`test_default_upload_pacing_keeps_dates`, § The built API on hardware); the Galaxy S23 Ultra run is still owed.
+  rule and its tolerances are in AGENTS.md § Paced uploads. Hardware-verified on the Pixel (`Kept`) and the
+  Galaxy S23 Ultra (`Dropped`) (`test_default_upload_pacing_keeps_dates`, § The built API on hardware).
 - **Upstream**: an AOSP patch lets `SetObjectPropValue(DateModified)` set the date, so a windowed upload could keep
   it ([bug 584828271](https://issuetracker.google.com/issues/584828271),
   [change 4435411](https://android-review.googlesource.com/c/platform/frameworks/base/+/4435411)). Host order
@@ -310,6 +310,14 @@ default:
 - **`test_paced_upload_round_trip_with_listings`** (1 run, after the call-guard fix): held open 204 MB/s, the
   listing waited 5.1 s; `MaxWindowTime(2 s)` 210 MB/s, 3 listings, median 1.76 s, max 1.79 s. Held open kept the
   2020 date, windowed was dated now.
+
+2026-12-08, Galaxy S23 Ultra, from an M3 Max host (macOS 27.2.1, nusb, USB 2 High Speed), rev `3b7a595`, in
+`Download`:
+
+- **`test_default_upload_pacing_keeps_dates`** (16 MiB each, 1 run): the first dated upload went held open and came
+  back dated at the time of the upload (2026-12-08 13:23, zoneless), so the session's verdict was "keeps upload
+  dates: false"; the second dated upload and the undated one then went in windows, ~0.43 s each. So Samsung gets
+  windows from its second dated upload on, as designed.
 
 ## Desk research
 

@@ -755,8 +755,9 @@ Rules the hardware set; keep all of them:
   upload, a Galaxy S23 Ultra never does. This is why `KeepDates` holds dated uploads open.
   **The `KeepDates` default is hardware-verified on the Pixel** (`test_default_upload_pacing_keeps_dates`,
   M1 Max host, macOS/nusb, 2026-11-12, 2 runs: dated uploads held open and kept 2019-06-14, the undated one
-  windowed, verdict `Kept`; CLI `put` kept the date too). The Galaxy S23 Ultra run, which should end in
-  `Dropped` and windows from the second dated upload on, is still owed. **Upstream**: an AOSP patch makes
+  windowed, verdict `Kept`; CLI `put` kept the date too), and on a Galaxy S23 Ultra (M3 Max host, macOS/nusb,
+  2026-12-08, 1 run: the first dated upload held open and came back dated now, verdict `Dropped`, so the second
+  dated upload and the undated one went in windows). **Upstream**: an AOSP patch makes
   `SetObjectPropValue(DateModified)` set the date
   ([bug 584828271](https://issuetracker.google.com/issues/584828271),
   [change 4435411](https://android-review.googlesource.com/c/platform/frameworks/base/+/4435411)). With it a
