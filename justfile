@@ -33,6 +33,7 @@
 #
 #   Release:
 #     release-dry  - cargo publish --dry-run for both published crates
+#     release-watch - Wait until the CLI binaries shipped (Release run, retries, Homebrew formula)
 #
 #   Utility commands:
 #     fuzz          - Fuzz one parse entry point (nightly + cargo-fuzz)
@@ -240,6 +241,43 @@ release-dry-cli:
     @echo "[*] Dry-run publishing mtp-rs-cli (binary)..."
     @cargo publish --dry-run -p mtp-rs-cli
     @echo "[+] CLI dry-run passed."
+
+# The last release step: wait until the CLI binaries actually shipped. Watches the
+# tag's `Release` run (and, if it failed, the retry workflow's reruns), then checks
+# that the Homebrew tap's formula names the new version. Fails loudly otherwise.
+# Defaults to the CLI version in crates/mtp-rs-cli/Cargo.toml.
+release-watch version="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="{{version}}"
+    [ -n "$version" ] || version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/mtp-rs-cli/Cargo.toml | head -1)
+    tag="mtp-rs-cli-v$version"
+    echo "[*] Finding the Release run for $tag..."
+    run_id=""
+    for _ in $(seq 1 30); do
+        run_id=$(gh run list --workflow mtp-rs-cli-release.yml --branch "$tag" --event push --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+        [ -n "$run_id" ] && break
+        sleep 10
+    done
+    [ -n "$run_id" ] || { echo "[!] No Release run for $tag after 5 min. Did the tag get pushed?"; exit 1; }
+    echo "[*] Watching run $run_id (a macOS runner can take ~15 min to show up)..."
+    if ! gh run watch "$run_id" --exit-status --interval 30 > /dev/null; then
+        echo "[!] The first attempt failed. Waiting for the retry workflow's reruns..."
+        retry_id=""
+        for _ in $(seq 1 30); do
+            retry_id=$(gh run list --workflow mtp-rs-cli-release-retry.yml --limit 10 --json databaseId,displayTitle \
+                --jq "[.[] | select(.displayTitle == \"Retry $tag\")][0].databaseId // empty")
+            [ -n "$retry_id" ] && break
+            sleep 10
+        done
+        [ -n "$retry_id" ] || { echo "[!] The retry workflow didn't start. Rerun by hand: gh run rerun $run_id --failed"; exit 1; }
+        gh run watch "$retry_id" --exit-status --interval 30 > /dev/null \
+            || { echo "[!] $tag didn't ship after the reruns. The retry workflow opened an issue; see docs/releasing.md."; exit 1; }
+    fi
+    formula_version=$(gh api repos/vdavid/homebrew-tap/contents/Formula/mtp-rs.rb --jq .content | base64 -d | sed -n 's/^ *version "\(.*\)"/\1/p')
+    [ "$formula_version" = "$version" ] \
+        || { echo "[!] Release run passed, but the tap's formula says $formula_version, not $version."; exit 1; }
+    echo "[+] $tag shipped: GitHub Release, installers, and Homebrew formula $formula_version."
 
 # ==============================================================================
 # Utility Commands

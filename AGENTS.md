@@ -12,7 +12,7 @@ high-level file transfer (backend-neutral: USB everywhere, WPD on Windows), `ptp
 - `just`: format, lint (also with `unstable-raw` off), test, doc. Run it before committing.
 - `just fix`: auto-fix formatting and clippy warnings.
 - `just check-all`: adds MSRV, audit, license, and `just semver` (accidental API breaks).
-- `just release-dry`: `cargo publish --dry-run` for both crates.
+- `just release-dry`: `cargo publish --dry-run` for both crates. `just release-watch`: the last release step, waits until the CLI binaries shipped.
 - `just fuzz <target> [seconds]`: fuzz one PTP parser (nightly).
 
 ## Project structure

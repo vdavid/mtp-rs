@@ -1,0 +1,84 @@
+# Retries a failed CLI binary release, then opens an issue if it still fails.
+#
+# Why: GitHub sometimes can't find a runner (the 0.13.2 release waited 15 min for a macOS arm64 one,
+# then gave up), and without this the GitHub Release, the installers, and the Homebrew formula stay a
+# version behind until someone notices. A rerun is harmless: a failed release never got to `host`,
+# so nothing was uploaded.
+#
+# Lives outside the generated `mtp-rs-cli-release.yml`, so `dist generate` never touches it.
+# The reruns happen inside this one job (rerun, then watch), not through more `workflow_run`
+# events: a rerun that `GITHUB_TOKEN` starts doesn't trigger workflows. Details: docs/releasing.md.
+
+name: CLI release retry
+# `just release-watch` finds this run by its title, since a `workflow_run` run's branch is `main`.
+run-name: Retry ${{ github.event.workflow_run.head_branch }}
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  actions: write # rerun the failed jobs
+  issues: write # open the "didn't ship" issue
+  contents: read
+
+jobs:
+  retry:
+    # Only a tag-pushed release that failed, on its first attempt. The same workflow also runs
+    # `plan` on PRs; skip those. The attempt check keeps a rerun's own completion (or a manual
+    # rerun) from starting a second retry loop alongside this one.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'mtp-rs-cli-v')
+    runs-on: ubuntu-latest
+    # Two attempts, each up to ~15 min of runner waiting plus ~5 min of building.
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+      TAG: ${{ github.event.workflow_run.head_branch }}
+      MAX_RERUNS: 2
+    steps:
+      - name: Rerun the failed jobs until the release ships
+        id: rerun
+        run: |
+          for attempt in $(seq 1 "$MAX_RERUNS"); do
+            echo "::notice::Rerun $attempt of $MAX_RERUNS for $TAG ($RUN_URL)"
+            gh run rerun "$RUN_ID" --failed
+            # Let the run leave `completed` before watching, or `watch` returns at once.
+            for _ in $(seq 1 30); do
+              [ "$(gh run view "$RUN_ID" --json status --jq .status)" != completed ] && break
+              sleep 10
+            done
+            if gh run watch "$RUN_ID" --exit-status --interval 30 > /dev/null; then
+              echo "::notice::$TAG shipped on rerun $attempt"
+              exit 0
+            fi
+          done
+          echo "::error::$TAG still failed after $MAX_RERUNS reruns"
+          exit 1
+
+      - name: Open an issue when it still fails
+        if: failure()
+        run: |
+          title="CLI $TAG binaries didn't ship"
+          # shellcheck disable=SC2016 # the backticks are Markdown inside a jq string
+          failed_jobs=$(gh run view "$RUN_ID" --json jobs \
+            --jq '[.jobs[] | select(.conclusion == "failure") | "- `" + .name + "`"] | join("\n")')
+          body=$(printf '%s\n\n%s\n\n%s\n%s\n\n%s\n' \
+            "The release run for \`$TAG\` failed, and $MAX_RERUNS automatic reruns didn't fix it: $RUN_URL" \
+            "So the GitHub Release, the installers, and the Homebrew formula are still on the previous version. crates.io isn't affected (published by hand)." \
+            "Failed jobs on the last attempt:" \
+            "$failed_jobs" \
+            "Opened by \`.github/workflows/mtp-rs-cli-release-retry.yml\`. What to do: \`docs/releasing.md\` § Prebuilt CLI binaries.")
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body" --label bug
+          fi
