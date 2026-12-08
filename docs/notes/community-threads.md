@@ -66,7 +66,7 @@ Ours (`claude-created`), no external reporter, but it changes what consumers see
 - **Default**: windows wherever they don't cost a date (#68's `KeepDates`): a windowed upload is dated at its last
   write on most phones. A Galaxy S23 Ultra loses the date on every upload, held open included, so a Samsung user
   reporting wrong dates is #68 too, not a regression. A Redmi Note 9 Pro keeps it in windows too, so a one-byte
-  probe before the first big dated upload learns that per session (on `main`, not released yet).
+  probe before the first big dated upload learns that per session (shipped in 0.43.0, 2026-12-08).
 - Shipped in v0.39.0 (2026-12-02), windows on by default for undated uploads.
 - **What a consumer notices on a windowed upload**: a stopped upload leaves a clean prefix and
   `UploadError::partial: Some`, where a held-open one to Android leaves nothing; a dropped one is deleted by the
@@ -79,7 +79,7 @@ Ours (`claude-created`), no external reporter, but it changes what consumers see
   median call wait ~1.6–1.7 s. Their finding that windows keep dates on this phone led to the probe above; they
   asked for it. Numbers in `docs/specs/paced-uploads.md` § Redmi Note 9 Pro. Their POCO X6 Pro wasn't run. They then
   ran the dates test from `05a54c9` with the probe: the 48 MiB step went windowed and kept 2019, no probe file
-  left. Left: release it (0.42.1) and close #62.
+  left. Shipped in 0.43.0 (2026-12-08); #62 closed.
 
 ### #43: POCO X6 Pro 5G results, a Linux cancel wedge, and a WPD wait (opened 2026-10-22)
 
