@@ -951,7 +951,12 @@ Android phone runs a whole copy inside the transaction (AOSP `doCopyObject`): a 
   a 1 s bulk timeout): a 1 GiB copy took 9.0 s and completed; after a copy dropped at 300 ms, the
   listing waited 13.7 s for the phone to finish, then returned the copy, and the session stayed in
   step. Run its setup at the usual timeout: a 1 s one cut a 1 GiB upload mid-write, and the phone
-  then needed a replug.
+  then needed a replug. **Reporter-confirmed on a Redmi Note 9 Pro** (Android 12, MIUI 14, Linux,
+  0.42.0, default builder: 30 s bulk timeout, default `AnswerWait`, event listener running, #79,
+  2026-12-08): `copy_object` 6 GiB internal 60.3 s, 4000 MiB internal 40.5 s, 4000 MiB to a FAT32
+  SD card 217.9 s, `move_object` 4000 MiB to the card 219.3 s, all `Ok`, the listing after each
+  answered in 0.01 s; a 512 MiB copy to the card dropped after 3 s, and the next listing waited 19 s
+  for it and found the whole file. On 0.38.1 the same 6 GB copy failed with `Timeout` at 30 s.
 
 ## Streaming uploads (USB bulk transfer details)
 
