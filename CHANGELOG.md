@@ -14,6 +14,10 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+## [0.41.1] - 2026-12-08
+
+Library `0.41.1` and CLI `0.12.4`. Fixes only: a cancel no longer hangs while the app reads events, and on Windows `open_first` no longer opens a mounted drive. No API change, so `^0.41` users get it through `cargo update`.
+
 ### Fixed
 
 - **[lib] A cancelled or interrupted transfer no longer hangs the device while the app waits for events** (#79). With `next_event` pending, `FileDownload::cancel` never returned, and after a dropped transfer or a timeout every later call waited forever: the cancel's clean-up waited for the event reader to let go of the interrupt pipe, which it only does when an event arrives. The clean-up now leaves the pipe to the event reader, which reads the cancel's event itself. On a Pixel 9 Pro XL a cancel mid-download with events running hung for 60 s (the test's limit) before, and returns in about 0.2 s now.
