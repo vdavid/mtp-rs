@@ -36,8 +36,8 @@ uploads; this doc keeps the evidence. Decisions (David, 2026-11-11):
 Decided while building, open to change:
 
 - **Dates can't be set afterwards, and a windowed upload can't keep its date on AOSP at all**: § Dates (#68) has the
-  source and the Pixel runs. Samsung's answer to `SetObjectPropValue(DateModified)` is still untried (the S23 went
-  back first).
+  source and the Pixel runs. A Galaxy S23 Ultra refuses `SetObjectPropValue(DateModified)` the same way
+  (§ Galaxy S23 Ultra).
 - A free-space check (`GetStorageInfo`) before a windowed upload, since size 0 keeps the phone from refusing a
   too-big file up front.
 - A held-open upload starts with its first chunk, so a `Break` before any byte went out creates nothing.
@@ -200,7 +200,9 @@ the dates.
 - **Dates differ from the Pixel: Samsung ignores the `DateModified` sent in `SendObjectInfo` for every upload**, held
   open included (5 held-open uploads, all windowed ones): the object reads the time of the upload. On the Pixel a
   held-open upload keeps the sent date. So setting a date needs `SetObjectPropValue(DateModified)` on both phones
-  (the Pixel refuses it, § Dates (#68); Samsung untried), and Samsung's held-open uploads already lose the date today.
+  and both refuse it, and Samsung's held-open uploads already lose the date today. **Samsung refuses it like AOSP**
+  (`android_edit_probe setdate`, firmware `S918BXXSAGZK4`, M3 Max host, macOS/nusb, 2026-12-08, 1 run): 0xA80A
+  `ObjectPropNotSupported` on a windowed and on a held-open object, and the date stayed the upload's.
 - **No `EndEditObject`, then `CloseSession` and a new session** (3 runs) or the session dropped with no close (3 runs):
   same handle, exactly the 64 MiB of the whole windows, `BeginEditObject` from the new session `GeneralError` (the edit
   is still open), `EndEditObject` from it OK (3 of 3). The three `CloseSession` runs deleted their objects without

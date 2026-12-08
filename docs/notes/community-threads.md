@@ -95,23 +95,6 @@ Ours (`claude-created`), no external reporter, but it changes what consumers see
   helps. If it sends the file's date, `KeepDates` holds that upload open until the session learns the phone drops
   dates; an explicit `MaxWindowTime` keeps it windowed. Not tried yet on any Xiaomi, nor to an SD card's storage.
 
-### #68: Uploads to Android can lose the file's modification date (opened 2026-11-11, our own)
-
-Ours (`claude-created`, `needs-decision` when opened). A windowed upload is dated at its last write on Android, and
-nothing can set the date afterwards; a held-open one keeps it on a Pixel; a Galaxy S23 Ultra drops it either way.
-
-- **Decided**: David's option (a), "dates win": `UploadPacing::KeepDates` is the default (held open when the upload
-  carries a date and the device keeps dates, windows otherwise), learned per session. AGENTS.md § Paced uploads.
-- **Hardware**: verified on a Pixel 9 Pro XL (2026-11-12, M1 Max host, `test_default_upload_pacing_keeps_dates`
-  and a CLI `put`, verdict `Kept`) and a Galaxy S23 Ultra (2026-12-08, M3 Max host, same test, verdict `Dropped`,
-  windows from the second dated upload on). Samsung's answer to `SetObjectPropValue(DateModified)` is still untried.
-- **Upstream AOSP patch**: `SetObjectPropValue(DateModified)` sets the file's date,
-  [bug 584828271](https://issuetracker.google.com/issues/584828271),
-  [change 4435411](https://android-review.googlesource.com/c/platform/frameworks/base/+/4435411). Host order with it:
-  `EndEditObject`, then `SetObjectPropValue(DateModified)`. Not used by the library yet (no phone has it).
-- Windows (WPD) sends the date with the upload since #67/#68's WPD fix; it lands exactly when PC and phone share a
-  zone.
-
 ### #43: POCO X6 Pro 5G results, a Linux cancel wedge, and a WPD wait (opened 2026-10-22)
 
 Reporter: [@IoSonoPiero](https://github.com/IoSonoPiero) (see #41). Xiaomi POCO X6 Pro 5G, HyperOS 3.0.304.0 (WNLEUXM),
@@ -730,6 +713,24 @@ Issue #73 and PR #74 by [@zyl71](https://github.com/zyl71) (first contribution, 
 
 - **Not affected**: `chrono` and `derivative` (RUSTSEC-2024-0388) come only from the unpublished `mtp-bench`, through `libmtp-rs`, whose `FileMetadata` takes a `chrono` date. Neither reaches consumers.
 - **Follow-up**: cargo-deny now excludes `mtp-bench` from its graph and fails on an ignore that matches nothing (`unused-ignored-advisory = "deny"`), so its ignore list is empty. cargo-audit can't scope by package, so it ignores both ids in `.cargo/audit.toml`, shared by `just audit` and the Security Audit workflow. The `derivative` entry in `deny.toml` had been stale too: cargo-deny only flags unmaintained crates a workspace member depends on directly.
+
+### #68: Uploads to Android can lose the file's modification date (opened 2026-11-11, closed 2026-12-08, our own)
+
+Ours (`claude-created`, `needs-decision` when opened). A windowed upload is dated at its last write on Android, and
+nothing can set the date afterwards; a held-open one keeps it on a Pixel; a Galaxy S23 Ultra drops it either way.
+
+- **Decided**: David's option (a), "dates win": `UploadPacing::KeepDates` is the default (held open when the upload
+  carries a date and the device keeps dates, windows otherwise), learned per session. AGENTS.md § Paced uploads.
+- **Hardware**: verified on a Pixel 9 Pro XL (2026-11-12, M1 Max host, `test_default_upload_pacing_keeps_dates`
+  and a CLI `put`, verdict `Kept`) and a Galaxy S23 Ultra (2026-12-08, M3 Max host, same test, verdict `Dropped`,
+  windows from the second dated upload on). The S23 refuses `SetObjectPropValue(DateModified)` with 0xA80A like the
+  Pixel, so no phone we have can set a date afterwards. Nothing left on our side.
+- **Upstream AOSP patch**: `SetObjectPropValue(DateModified)` sets the file's date,
+  [bug 584828271](https://issuetracker.google.com/issues/584828271),
+  [change 4435411](https://android-review.googlesource.com/c/platform/frameworks/base/+/4435411). Host order with it:
+  `EndEditObject`, then `SetObjectPropValue(DateModified)`. Not used by the library yet (no phone has it).
+- Windows (WPD) sends the date with the upload since #67/#68's WPD fix; it lands exactly when PC and phone share a
+  zone.
 
 ## Device quirks reference
 
