@@ -16,6 +16,7 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ### Fixed
 
+- **[lib] A cancelled or interrupted transfer no longer hangs the device while the app waits for events** (#79). With `next_event` pending, `FileDownload::cancel` never returned, and after a dropped transfer or a timeout every later call waited forever: the cancel's clean-up waited for the event reader to let go of the interrupt pipe, which it only does when an event arrives. The clean-up now leaves the pipe to the event reader, which reads the cancel's event itself. On a Pixel 9 Pro XL a cancel mid-download with events running hung for 60 s (the test's limit) before, and returns in about 0.2 s now.
 - **[lib] On Windows, `MtpDevice::open_first` no longer opens a USB drive, SD card, or other mounted volume as if it were an MTP device** (#93). WPD lists every volume next to the phones and cameras (its WpdFs driver), so with a drive plugged in, "the first device" could be that drive: `storages()` and `list_objects(None)` then answered with the drive's root folders, and Auto mode never fell back to USB. The WPD backend now leaves out every device Windows itself marks as mass storage (`PortableDeviceIsMassStorage`), read from the registry without opening it, so `open_first` opens the phone or camera, and `open_by_serial` no longer opens each mounted drive to compare serials. `open_by_location` was never affected.
 
 ### Changed

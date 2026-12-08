@@ -1101,8 +1101,12 @@ impl Transport for NusbTransport {
         // Consume the CancelTransaction event if the device sent one. This is
         // critical for some devices: GoPro Hero 5 stops responding entirely
         // if this event is left unread on the interrupt pipe.
-        {
-            let mut ep = self.interrupt_in.lock().await;
+        //
+        // If a consumer's `next_event` is waiting, it holds the endpoint for as long as no event
+        // comes, and it has a transfer pending that reads this event anyway. Waiting for the lock
+        // there hung every cancel and every recovery until the phone happened to send an event:
+        // forever, in practice (Redmi Note 9 Pro on Linux, #79). So skip the drain then.
+        if let Some(mut ep) = self.interrupt_in.try_lock() {
             if ep.pending() == 0 {
                 let max_packet_size = ep.max_packet_size();
                 let aligned_size =
@@ -1130,6 +1134,10 @@ impl Transport for NusbTransport {
             diag_debug!(
                 "cancel_transfer: step 3 interrupt drain done (event_received={})",
                 !timed_out
+            );
+        } else {
+            diag_debug!(
+                "cancel_transfer: step 3 skipped, an event reader holds the interrupt pipe"
             );
         }
 

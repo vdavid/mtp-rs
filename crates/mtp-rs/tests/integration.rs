@@ -1420,6 +1420,89 @@ mod readonly {
             );
         }
     }
+
+    /// A cancel mid-window must return while the app waits for events (#79).
+    ///
+    /// A pending `next_event` holds the interrupt pipe until an event comes, and the cancel's
+    /// interrupt drain used to wait for it: `cancel` never returned and nothing else ran. Reads,
+    /// so it's safe on any device. Needs a file over 8 MiB, so the cancel lands mid-window.
+    #[tokio::test]
+    #[ignore]
+    #[serial]
+    async fn test_cancel_mid_window_while_listening_for_events() {
+        let device = try_device!(crate::open_test_mtp().await, "open device");
+        let storages = try_device!(device.storages().await, "get storages");
+        let storage = first_storage!(storages);
+
+        tlog!("Searching for file (20MB-4GB)...");
+        let Some((handle, file_size, file_name)) =
+            find_suitable_file(storage, 20_000_000, 4_000_000_000).await
+        else {
+            tlog!("No suitable file found, skipping");
+            return;
+        };
+        tlog!("Reading {} ({} bytes)", file_name, file_size);
+
+        // Polled first by `select!`, so it holds the interrupt pipe before the download starts.
+        let events = async {
+            loop {
+                match device.next_event().await {
+                    Ok(event) => tlog!("Event: {:?}", event),
+                    Err(e) => tlog!("Event error: {e}"),
+                }
+            }
+        };
+        let work = async {
+            let mut download = try_device!(
+                storage
+                    .download_with_pacing(
+                        handle,
+                        ByteRange::Full,
+                        DownloadPacing::MaxCancelDelay(Duration::from_millis(500)),
+                    )
+                    .await,
+                "start paced download"
+            );
+            let started = Instant::now();
+            while let Some(result) = download.next_chunk().await {
+                result.expect("chunk error");
+                if started.elapsed() > Duration::from_secs(1) && download.holds_session() {
+                    break;
+                }
+            }
+            assert!(
+                download.holds_session(),
+                "the file ended before a cancel mid-window"
+            );
+            tlog!("Cancelling mid-window at {} bytes...", download.offset());
+            let cancel_started = Instant::now();
+            let cancelled = download.cancel(mtp_rs::DEFAULT_CANCEL_TIMEOUT).await;
+            tlog!(
+                "Cancel returned in {:.2} s: {:?}",
+                cancel_started.elapsed().as_secs_f64(),
+                cancelled
+            );
+            drop(download);
+            if let Err(mtp_rs::Error::DeviceReset) = cancelled {
+                tlog!("The device wedged and was reset (#18); the listing below can't run");
+                return;
+            }
+            cancelled.expect("cancel failed");
+            let listed_at = Instant::now();
+            let listed = try_device!(storage.list_objects(None).await, "list after cancel");
+            tlog!(
+                "Listed {} root object(s) in {:.2} s after the cancel",
+                listed.len(),
+                listed_at.elapsed().as_secs_f64()
+            );
+        };
+        tokio::select! {
+            _ = events => unreachable!("the event loop never ends"),
+            done = tokio::time::timeout(Duration::from_secs(60), work) => {
+                done.expect("cancel or the listing after it hung while events were being read");
+            }
+        }
+    }
 }
 
 /// FNV-1a 64-bit offset basis, for the integration checksum.

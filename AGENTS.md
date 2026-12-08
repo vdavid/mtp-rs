@@ -458,7 +458,14 @@ the bulk IN and interrupt pipes. This approach was validated against libmtp's
   on `DeviceReset`, where the caller must reopen quietly), so the next
   operation drains instead of reading leftover bytes as its response.
 - The interrupt pipe must also be drained: some devices (GoPro) freeze if
-  the CancelTransaction event is left unread.
+  the CancelTransaction event is left unread. **Unless a consumer's
+  `next_event` is waiting**: it holds the interrupt endpoint until an event
+  comes (and its pending transfer reads the CancelTransaction event anyway), so
+  the drain takes the lock with `try_lock` and skips when it's held. Waiting
+  for it hung every cancel and every recovery while an app read events (#79,
+  Redmi Note 9 Pro on Linux; reproduced on a Pixel 9 Pro XL, macOS/nusb,
+  2026-12-08, `test_cancel_mid_window_while_listening_for_events`: 60 s hang
+  before, cancel in ~0.2 s after, 3 of 3).
 - **After** the drains, GET_DEVICE_STATUS (0x67) **must** be polled until the
   device stops reporting Device_Busy, clearing any endpoint halts the status
   reports. SIC-compliant cameras wait for this before accepting new
