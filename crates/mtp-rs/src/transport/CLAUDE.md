@@ -12,7 +12,7 @@ The `Transport` trait (`mod.rs`) and its implementations: `nusb.rs` (real USB), 
 - **Recognize the closing Response only as a short read whose length field matches** (`is_response_container`): file data contains `03 00` by chance.
 - **A refused (STALL) or timed-out CLASS_CANCEL still drains**, then the status poll decides. A detected wedge sends `DEVICE_RESET` and returns `Error::DeviceReset`; reopening is the caller's job, quiet and spaced.
 - **The SIC reset is a last resort on Android**: it can break MTP until a replug. Keep the automatic one in `cancel_transfer` (it fires only after a detected wedge).
-- **Every bulk OUT wait is async**, and a ZLP follows a final transfer that's a multiple of `max_packet_size` (Android hangs otherwise).
+- **Every bulk OUT wait is async**, and a ZLP follows every non-empty bulk OUT transfer that's a multiple of `max_packet_size`, in `send_bulk` and `send_bulk_streaming` alike (devices hang otherwise, #85).
 - **`end_send_phase` sends a ZLP only on Android**: no camera has been tried.
 
 Transfer cancellation, stall recovery and reset, and streaming bulk OUT: `DETAILS.md`. Read it before any non-trivial work here: editing, planning, reorganizing, or advising.

@@ -170,10 +170,21 @@ Uploads go through `Transport::send_bulk_streaming()`, so a file is never buffer
   timeout or `select` couldn't stop an upload mid-transfer. Because the wait
   is async, a dropped upload can leave one transfer in flight; `settle_out`
   collects it before the next send, so nothing queues behind it unseen.
-- A ZLP must be sent after the final transfer if its size is a multiple
-  of `max_packet_size`. Without this, Android devices hang waiting for
-  more data (validated on Pixel 9 Pro XL).
-- Mock and virtual transports use the default implementation which
-  buffers everything and calls `send_bulk()`.
+- A ZLP must follow any non-empty bulk OUT transfer whose size is a
+  multiple of `max_packet_size` (`needs_trailing_zlp`, used by both
+  `send_bulk` and `send_bulk_streaming`). Without it, the device waits
+  for more data and never answers: Pixel 9 Pro XL on streamed uploads; a
+  Pixel 6a on an exact 512 B `SendObjectInfo` (a 221-char folder name)
+  through `send_bulk`; a vendor-class device on a 16,384 B split-mode
+  `SendObject` (macOS/nusb, 2026-12-03, #85 A/B). An explicit
+  `send_bulk(&[])` (`end_send_phase`) already is a ZLP and gets no second.
+- **`split_header_data` sends the 12-byte header alone, then streams the
+  payload through `send_bulk_streaming`** as one transfer. Don't go back
+  to one `send_bulk` per stream chunk: an unaligned chunk ends the data
+  phase early with a short packet, and an aligned last chunk never got its
+  ZLP (Garmin turns on split mode, #85).
+- Mock and virtual transports use the default implementation, which
+  buffers everything and calls `send_bulk()` when non-empty (an empty
+  stream sends nothing).
 - See `NusbTransport::send_bulk_streaming()` for the full implementation.
 

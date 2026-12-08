@@ -82,4 +82,19 @@ What real devices do that the spec doesn't say, and which guard in the code answ
   `TransferError::Unknown`. `is_disconnect` in `transport/nusb.rs` folds both into `PtpError::Disconnected`; any site
   that classifies a `TransferError` must ask it rather than match `TransferError::Disconnected` (Pixel 9 Pro XL, macOS
   27.0.1, cable pulled mid-upload, 2026-10-30, #53).
+- **Driverless vendor-class devices on macOS (`bDeviceClass = 0xFF`) may attach unconfigured or with no published
+  interfaces.** Two shapes, both answered in `NusbTransport::open_with_timeout` (macOS only), and neither is removable:
+  - **Unconfigured** (`bConfigurationValue == 0`): `active_configuration()` fails. `macos_configuration_for_open` asks
+    `GET_CONFIGURATION`, and only on `[0]` picks the first non-zero configuration whose alt-0 interface has the MTP
+    endpoints, validates them, then sends `SetConfiguration` before the claim. Without it, `open_*` failed in 2–3 ms with
+    "device is not configured" (two vendor-class devices, macOS 27.2.1, 7/7 cold attaches A/B, 2026-12-05, #86).
+  - **Configured, interfaces unpublished**: `claim_interface` fails with `NotFound`; `SetConfiguration` with the
+    active configuration's value makes IOKit publish them, then the claim is retried (#4; 4/4 on a vendor-class device,
+    2026-12-05, #86).
+  - Discovery (`list_devices`) still needs a configuration, so an unconfigured device is found only through
+    `known_devices`.
+- **A bulk OUT transfer that ends on a full packet needs a zero-length packet**, or the device waits for more data and
+  never answers. A Pixel 6a hung on a 221-char folder name (an exact 512 B `SendObjectInfo`), a vendor-class device on a
+  16,384 B split-mode `SendObject` (macOS 26.5.2/nusb, 2026-12-03, A/B, #85). Mechanism: `transport/DETAILS.md` §
+  Streaming bulk OUT.
 

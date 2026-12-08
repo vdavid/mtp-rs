@@ -679,6 +679,20 @@ contribution) cuts a container longer than the read into `max_size` pieces at th
 - Rebase-merged with authorship kept; ships in the next release. Follow-up docs (crates/mtp-rs/src/mtp/DETAILS.md § Paced downloads no longer
   claims a window is always one chunk) landed separately.
 
+### #86: Open unconfigured vendor-class devices on macOS (landed 2026-12-09)
+
+PR #86 by [@kelchm](https://github.com/kelchm), follow-up to #4 and #81: a driverless vendor-class device that #81 made discoverable could still attach unconfigured on macOS, and `open_with_timeout` failed on `active_configuration()` before #4's `SetConfiguration` retry ran. Now macOS asks `GET_CONFIGURATION`, and on `[0]` picks an MTP-shaped configuration and sets it before the claim; #4's retry uses the selected value instead of a hardcoded `1` (`docs/device-quirks.md`).
+
+- **Evidence**: two vendor-class devices, macOS 27.2.1, 2026-12-05: 7/7 cold unconfigured attaches failed before and opened after; 4/4 on the unpublished-interface path; Pixel 6a read-only suite 13/13 on two macOS versions.
+- **Review**: only reached when `active_configuration()` already failed, so phones and cameras never see it; endpoints validated before any `SetConfiguration`. No API change. Cherry-picked onto `main` with authorship kept, together with #85, and shipped in 0.43.1; PR closed with a pointer.
+
+### #85: Zero-length packet after an exact-multiple bulk OUT (landed 2026-12-09)
+
+PR #85 by [@kelchm](https://github.com/kelchm), the bulk OUT mirror of #80: `send_bulk` never ended a transfer that filled its last packet with a ZLP, and split-mode streams went out one `send_bulk` per chunk. A 221-char folder name on a Pixel 6a (an exact 512 B `SendObjectInfo`) hung until the timeout, and a 16,384 B split-mode upload failed with `NoAnswerAfterData`. `needs_trailing_zlp` now guards both send paths, and split mode streams its payload through `send_bulk_streaming` (`transport/DETAILS.md` § Streaming bulk OUT).
+
+- **Evidence**: hardware A/B on a Pixel 6a (macOS 26.5.2/nusb, 2026-12-03): 220/222-char names worked before, 221 timed out; all three worked after, plus exact 512 / 16,384 / 65,536 B uploads verified on readback. A vendor-class device in split mode: 16,384 B upload and a 512 B `SetObjectPropValue` failed before, worked after.
+- **Review**: every `send_bulk` caller sends a whole transfer (commands, whole data containers, the split header), so a trailing ZLP never ends a phase early; `end_send_phase`'s explicit empty send gets no second ZLP. Not tried on a Garmin, which is the split-mode user. The `AGENTS.md` hunk conflicted with the docs move and went to `transport/DETAILS.md` instead. Shipped in 0.43.1 with #86; PR closed with a pointer.
+
 ### #81: `known_devices` for `ptp::PtpDevice` (merged 2026-12-02)
 
 PR #81 by [@kelchm](https://github.com/kelchm): `PtpDevice` hardcoded the default USB scan, so a `ptp::` consumer with a vendor-class device (non-standard descriptors) could only open it through `unstable-raw`, a stable-core gap by `docs/stability.md`'s own rule. Added `PtpDevice::list_devices_with_known` and `PtpDeviceBuilder` (`timeout`, `known_devices`, `open_first`/`open_by_location`/`open_by_serial`), mirroring `MtpDeviceBuilder` one for one; the old opens delegate to the builder.
@@ -757,7 +771,7 @@ Cross-cutting summary of every quirk currently handled or known. Sorted by devic
 | Garmin Forerunner 955        | Same as Zune on send (uploads need split mode)                                                                                                 | Auto-applied via manufacturer-string match (#10)                                     | #6 (@dasJ, 2026-04-26)               |
 | Garmin Forerunner 955        | Sends container header and payload as separate bulk transfers on receive                                                                       | Multi-transfer accumulation in session-less `GetDeviceInfo`                          | #10 (protocol bug, fixed 2026-05-02) |
 | Garmin Venu 2/2S             | No standard MTP class codes; exposes a vendor-specific interface named `MTP`                                                                   | Match on the `MTP` interface string                                                  | #11 (@dtretyakov, 2026-05-26)        |
-| Vendor-class macOS devices   | IOKit doesn't publish interfaces until config is set                                                                                           | `SetConfiguration(1)` retry on `claim_interface`                                     | #4                                   |
+| Vendor-class macOS devices   | IOKit doesn't publish interfaces until config is set                                                                                           | `SetConfiguration` on unconfigured attach or `claim_interface` `NotFound`            | #4, #86                              |
 | Panasonic Lumix DMC-TZ61     | Firmware-filtered read-only PTP view; doesn't advertise `SendObjectInfo`/`SendObject`; rejects `SendObjectInfo` with `InvalidObjectFormatCode` | Gate writes on `supports_upload()` (confirmed working)                               | #12 (@juleskers, 2026-06-03)         |
 | Panasonic Lumix DMC-TZ61     | Reports `20480000T000000` (month 0, day 0) as "no date" in ObjectInfo datetimes                                                                | Lenient receive-side datetime parsing (unparseable → `None`)                         | #12 (root-caused 2026-06-05)         |
 | Panasonic Lumix DMC-TZ61     | Freezes hard (battery-pull-level) if the host aborts mid-listing                                                                               | `mtp-rs reset` / `PtpDevice::reset_device()` (SIC 0x66, untested on the full freeze) | #12                                  |
@@ -781,7 +795,7 @@ Cross-cutting summary of every quirk currently handled or known. Sorted by devic
 - [@num13ru](https://github.com/num13ru): Kindle Paperwhite owner. Reported and/or shipped fixes across #2, #8, #9.
   High-quality diagnostics with side-by-side comparisons. Tests on real hardware before submitting.
 - [@kelchm](https://github.com/kelchm): Designed and contributed the low-level primitives in #3 / #4. Good
-  architectural taste, willing to drop premature abstractions. Came back with #80 (buffered-receive ZLP fix) and #81 (`known_devices` for `PtpDevice`), with a
+  architectural taste, willing to drop premature abstractions. Came back with #80 (buffered-receive ZLP fix), #81 (`known_devices` for `PtpDevice`), #85 (bulk OUT ZLP), and #86 (unconfigured macOS opens), with a
   hardware A/B on a Pixel 6a and a test per edge case.
 - [@juleskers](https://github.com/juleskers): Maintains the tested-devices tracker (#6). Fairphone 5 confirmed working
   with full integration suite. Put their 2014 Lumix DMC-TZ61 through ~7 test rounds in #12 until 17/17 passed, and
