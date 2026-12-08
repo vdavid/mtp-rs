@@ -181,6 +181,16 @@ pub struct VirtualDeviceConfig {
     /// that drops dates gets windows for dated uploads too, since holding the upload open buys
     /// it nothing.
     pub keeps_upload_dates: bool,
+    /// Whether a `SendPartialObject` write leaves the file's modification date alone, so a
+    /// windowed upload keeps the date its empty `SendObject` stamped. `false` (the default)
+    /// models a Pixel 9 Pro XL and a Galaxy S23 Ultra, where every write moves the date to now;
+    /// `true` models a Redmi Note 9 Pro (Android 12, MIUI 14), whose `MtpServer` code is the same
+    /// but whose writes don't move the date (#62). Only matters with `keeps_upload_dates`.
+    ///
+    /// The default [`UploadPacing`](crate::UploadPacing) learns this per session with a one-byte
+    /// probe upload before a big dated upload, and sends dated uploads in windows on a device
+    /// that keeps their dates.
+    pub windowed_uploads_keep_dates: bool,
     /// How long the device takes to answer a `SendObject` after its last byte arrived, the way a
     /// device that commits a big file to slow storage does (a Garmin GPS unit sat on a 3.6 GB
     /// file for longer than the 30 s bulk timeout). The bytes are on disk at once; only the
@@ -234,6 +244,7 @@ impl Default for VirtualDeviceConfig {
             android: true,
             supports_edit_objects: true,
             keeps_upload_dates: true,
+            windowed_uploads_keep_dates: false,
             send_object_answer_delay: Duration::ZERO,
             long_operation_answer_delay: Duration::ZERO,
         }

@@ -1438,13 +1438,21 @@ fn handle_send_partial_object(
             .push_back(build_response(GENERAL_ERROR, tx_id, &[]));
         return;
     };
+    let keep_date = state.config.windowed_uploads_keep_dates;
     let written = state.resolve_path(handle).is_some_and(|path| {
         std::fs::File::options()
             .write(true)
             .open(path)
             .and_then(|mut f| {
+                // A device whose writes leave the date alone (a Redmi Note 9 Pro) keeps the one
+                // `SendObject` stamped; on others the write moves it to now, as on a Pixel.
+                let before = f.metadata()?.modified()?;
                 f.seek(SeekFrom::Start(offset))?;
-                f.write_all(data)
+                f.write_all(data)?;
+                if keep_date {
+                    f.set_modified(before)?;
+                }
+                Ok(())
             })
             .is_ok()
     });

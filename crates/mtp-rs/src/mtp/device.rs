@@ -701,8 +701,8 @@ impl MtpDeviceBuilder {
     /// whatever this says.
     ///
     /// Pass `UploadPacing::MaxWindowTime(DEFAULT_UPLOAD_WINDOW_TIME)` for windows on every upload,
-    /// dated or not: on Android a windowed file ends up dated at its last window, and Android
-    /// can't set it afterwards. Pass [`UploadPacing::HeldOpen`] for one transfer per file. A
+    /// dated or not: on most Android phones a windowed file ends up dated at its last window, and
+    /// Android can't set it afterwards. Pass [`UploadPacing::HeldOpen`] for one transfer per file. A
     /// stopped windowed upload keeps the windows the device acknowledged
     /// ([`UploadError::partial`](crate::UploadError::partial) is `Some`), where a held-open one to
     /// Android leaves nothing. See [`UploadPacing`].

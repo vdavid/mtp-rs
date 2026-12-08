@@ -35,7 +35,9 @@ uploads; this doc keeps the evidence. Decisions (David, 2026-11-11):
 
 Decided while building, open to change:
 
-- **Dates can't be set afterwards, and a windowed upload can't keep its date on AOSP at all**: § Dates (#68) has the
+- **Dates can't be set afterwards, and a windowed upload can't keep its date on most phones** (a Redmi Note 9 Pro
+  keeps it, § Redmi Note 9 Pro; a one-byte probe learns which kind a phone is, § The windowed-date probe on
+  hardware): § Dates (#68) has the
   source and the Pixel runs. A Galaxy S23 Ultra refuses `SetObjectPropValue(DateModified)` the same way
   (§ Galaxy S23 Ultra).
 - A free-space check (`GetStorageInfo`) before a windowed upload, since size 0 keeps the phone from refusing a
@@ -320,6 +322,45 @@ default:
   back dated at the time of the upload (2026-12-08 13:23, zoneless), so the session's verdict was "keeps upload
   dates: false"; the second dated upload and the undated one then went in windows, ~0.43 s each. So Samsung gets
   windows from its second dated upload on, as designed.
+
+## Redmi Note 9 Pro (Xiaomi, reporter's runs)
+
+@IoSonoPiero on #62, 2026-12-08: Redmi Note 9 Pro, Android 12, MIUI 14.0.5, Fedora 45 (kernel 7.3, nusb),
+mtp-rs 0.42.0, tests in `Download/mtp42-prova`. No wedge anywhere.
+
+- **`test_default_upload_pacing_keeps_dates`**: held, held, windowed, verdict `Kept` (sent 10:23 UTC, read back
+  12:23 zoneless, phone-local).
+- **`test_paced_upload_round_trip_with_listings`** (1 GiB): held open 30 MB/s, its one listing waited 35.7 s;
+  `MaxWindowTime(2 s)` 29 MB/s, 20 listings, median 1.73 s, max 1.80 s. Content right both times.
+- **`test_upload_stopped_midway_then_session_works`** (`time:2000`, 256 MiB, 10 runs each): `break` returned
+  `Cancelled` with `partial: Some` 0.05 s after the break, a clean prefix (8 MiB at 10%, 120 MiB at 50%), and the
+  next calls ran in under 0.05 s; `drop`: next listing 0.03–0.05 s, object gone, 10 of 10.
+- **SD card** (16 GB SanDisk, FAT32), from EyeCanSee's own code on `start_upload` + `MaxWindowTime(2 s)`, its app
+  lock held only while `holds_session()`, browsing every 250 ms (listings of the target folder and of 152 images,
+  a thumbnail, a 256 KiB read). 3 runs each, SHA-256 right every time: 512 MiB at 17.3–17.8 MB/s, median wait
+  1.57–1.67 s, max 5.55–5.73 s; 4,000 MiB at 15.6–15.8 MB/s, median 1.62–1.73 s, max 6.83–9.49 s. The old
+  held-open code: one listing waited 29.4 s for 512 MiB.
+- **The card stalls, not the pacing**: most windows took ~2 s (56–59 MiB), but some took up to 10.3 s, also with
+  no browsing at all, so a call that lands in one waits for it. Likely the card flushing its buffer. Nothing for
+  the pacer to fix: the window is sized before the stall.
+- **Windows keep the date on this phone**: every windowed upload read back the sent date over MTP (internal storage
+  and card), and `adb shell stat` on the card showed the sent mtime from the first 52 MB to the end. The edit-op
+  code in AOSP's `MtpServer.cpp` is identical in `android12-release` and `main` (diffed 2026-12-08), so the
+  difference is below `MtpServer`. This is what the windowed-date probe learns (AGENTS.md § Paced uploads).
+- One image's thumbnail answered `GeneralError` every time, even with nothing else running: that file, not us.
+
+## The windowed-date probe on hardware
+
+2026-12-08, Pixel 9 Pro XL, M3 Max host (macOS 27.2.1, nusb, USB 2 High Speed), in `Download`:
+
+- **A tiny window loses the date like a big one**: windowed uploads of 1 byte, 4 KiB, and 64 KiB (4 KiB windows)
+  dated 2010-01-01Z all came back dated now; a held-open 4 KiB one kept 2010-01-01 01:00 (phone-local). So one
+  byte answers for any size.
+- **`test_default_upload_pacing_keeps_dates`** with the 48 MiB dated step: held, held, windowed, held, every date
+  2019, no probe file left.
+- **CLI `put`** of a 48 MiB file dated 2019 with `RUST_LOG=mtp_rs::mtp::upload=debug`: the log showed the probe
+  answering `Dropped`, then the held-open read-back `Kept`; `ls -l` showed 2019-06-14 10:23; no probe file left.
+- Still owed: the Redmi side (the same test there should go windowed for the 48 MiB step and keep 2019).
 
 ## Desk research
 

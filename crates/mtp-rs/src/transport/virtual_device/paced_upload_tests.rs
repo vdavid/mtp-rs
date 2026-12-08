@@ -293,6 +293,103 @@ async fn a_step_by_step_upload_follows_the_default_rule() {
     assert_clean(&storage, serial).await;
 }
 
+// --- Windows that keep dates (#62): one probe per session before a big dated upload ---
+
+/// What's in the backing folder, by name.
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Upload `name` with the default pacing and the old date, and check its bytes and date.
+async fn upload_dated(storage: &Storage, dir: &Path, name: &str, data: &[u8]) {
+    let handle = storage
+        .upload(
+            None,
+            NewObjectInfo::file(name, data.len() as u64).with_modified(old_date()),
+            chunks(data),
+        )
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(dir.join(name)).unwrap(), data);
+    let modified = storage.get_object_info(handle).await.unwrap().modified;
+    assert_eq!(modified.map(|d| d.year), Some(2019), "{name}: {modified:?}");
+}
+
+/// A Redmi Note 9 Pro keeps the date in windowed uploads too. The first big dated upload probes
+/// that with a one-byte file, deletes it, and goes in windows, date kept; later ones go in
+/// windows with no second probe.
+#[tokio::test]
+async fn a_device_whose_windows_keep_dates_gets_big_dated_uploads_in_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let serial = "paced-up-windows-keep-dates";
+    let device = MtpDevice::builder()
+        .open_virtual(VirtualDeviceConfig {
+            windowed_uploads_keep_dates: true,
+            ..config(dir.path(), serial)
+        })
+        .await
+        .unwrap();
+    let storage = device.storages().await.unwrap().remove(0);
+    let data = pattern(40 * MIB);
+
+    upload_dated(&storage, dir.path(), "first.bin", &data).await;
+    // The probe's edit and the upload's.
+    assert_eq!(count(serial, OperationCode::BeginEditObject), 2);
+    assert_eq!(count(serial, OperationCode::SendObject), 2, "both empty");
+    assert!(count(serial, OperationCode::SendPartialObject) >= 3);
+    assert_eq!(names_in(dir.path()), ["first.bin"], "the probe is gone");
+
+    upload_dated(&storage, dir.path(), "second.bin", &data).await;
+    assert_eq!(
+        count(serial, OperationCode::BeginEditObject),
+        3,
+        "no second probe"
+    );
+    assert_eq!(names_in(dir.path()), ["first.bin", "second.bin"]);
+    assert_clean(&storage, serial).await;
+}
+
+/// A Pixel's windows move the date to now. The probe says so, and big dated uploads stay held
+/// open, keeping their dates; the probe runs once.
+#[tokio::test]
+async fn a_device_whose_windows_drop_dates_keeps_big_dated_uploads_held_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let serial = "paced-up-windows-drop-dates";
+    let (_device, storage) = open(dir.path(), serial).await;
+    let data = pattern(40 * MIB);
+
+    upload_dated(&storage, dir.path(), "first.bin", &data).await;
+    upload_dated(&storage, dir.path(), "second.bin", &data).await;
+    // Only the probe went through the edit ops, as one one-byte window.
+    assert_eq!(count(serial, OperationCode::BeginEditObject), 1);
+    assert_eq!(count(serial, OperationCode::SendPartialObject), 1);
+    assert_eq!(names_in(dir.path()), ["first.bin", "second.bin"]);
+    assert_clean(&storage, serial).await;
+}
+
+/// A dated upload under the size limit never probes: held open costs it little.
+#[tokio::test]
+async fn a_small_dated_upload_never_probes() {
+    let dir = tempfile::tempdir().unwrap();
+    let serial = "paced-up-small-no-probe";
+    let device = MtpDevice::builder()
+        .open_virtual(VirtualDeviceConfig {
+            windowed_uploads_keep_dates: true,
+            ..config(dir.path(), serial)
+        })
+        .await
+        .unwrap();
+    let storage = device.storages().await.unwrap().remove(0);
+
+    upload_dated(&storage, dir.path(), "small.bin", &pattern(4 * MIB)).await;
+    assert_eq!(count(serial, OperationCode::BeginEditObject), 0);
+}
+
 /// An explicit pacing always wins over the date rule.
 #[tokio::test]
 async fn an_explicit_pacing_wins_over_the_date_rule() {

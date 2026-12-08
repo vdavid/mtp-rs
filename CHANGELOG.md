@@ -14,6 +14,10 @@ Entries are grouped by release. Each entry tags which crate it applies to with *
 
 ## [Unreleased]
 
+### Changed
+
+- **[lib] Big dated uploads go in windows, date and all, on phones that keep dates in windowed uploads** (#62). The default `UploadPacing::KeepDates` held every dated upload open where the phone keeps held-open dates, so a big dated copy kept the phone busy for the whole file. A Redmi Note 9 Pro keeps the date in windows too. Now, before the first dated upload of 32 MiB or more in a session, the library uploads a one-byte hidden file (`.mtp-rs-date-probe-…`) in one window, reads its date back, and deletes it. If the date survived, dated uploads go in windows for the rest of the session. A Pixel 9 Pro XL answers that windows lose the date, so nothing changes there (hardware-verified). New `VirtualDeviceConfig::windowed_uploads_keep_dates` models such a phone.
+
 ### Fixed
 
 - **[lib] Opening an Android phone right after another process died mid-upload no longer fails** (#95). The phone was still waiting for the rest of the upload, took the new `OpenSession` as its end, and answered the dead upload with `GeneralError` instead, so the open failed (the next one worked). The open now sees that the answer belongs to another transaction and asks again. Seen with `mtp-rs put` killed mid-upload on a Pixel 9 Pro XL: fixed 3 of 3.

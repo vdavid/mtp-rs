@@ -42,11 +42,12 @@ pub const DEFAULT_UPLOAD_WINDOW_TIME: Duration = Duration::from_secs(2);
 /// on top of its data (Galaxy S23 Ultra, Pixel 9 Pro XL), so windows of about two seconds cost
 /// well under 1%.
 ///
-/// **Windows lose the file's modification date on Android**: the phone dates the file when it's
-/// created and every window's write moves the date on, so the file ends up dated at its last
-/// window, and Android can't set it afterwards. A held-open upload keeps the date on a Pixel; a
-/// Galaxy S23 Ultra drops it either way. So the default, [`KeepDates`](Self::KeepDates), holds
-/// an upload open when that keeps its date and uses windows otherwise. Pick another pacing per
+/// **Windows lose the file's modification date on most Android phones**: the phone dates the
+/// file when it's created and every window's write moves the date on, so the file ends up dated
+/// at its last window, and Android can't set it afterwards. A held-open upload keeps the date on a
+/// Pixel; a Galaxy S23 Ultra drops it either way; a Redmi Note 9 Pro keeps it either way. So the
+/// default, [`KeepDates`](Self::KeepDates), holds an upload open when that keeps its date and uses
+/// windows otherwise. Pick another pacing per
 /// upload through [`Storage::upload_with_pacing`](crate::Storage::upload_with_pacing) or
 /// [`Storage::start_upload`](crate::Storage::start_upload), or for a whole device through
 /// [`MtpDeviceBuilder::upload_pacing`](crate::MtpDeviceBuilder::upload_pacing); an explicit
@@ -67,6 +68,13 @@ pub enum UploadPacing {
     /// holding them open buys nothing. Until a read-back has told, dated uploads stay held open.
     /// A date closer to now can't tell the two apart (zoneless dates can be a day off), so it
     /// isn't read back.
+    ///
+    /// Some phones keep the date in windows too (a Redmi Note 9 Pro does), so before the first
+    /// dated upload of 32 MiB or more in a session, the library asks once: it uploads a one-byte
+    /// hidden file (`.mtp-rs-date-probe-…`) dated 2010 in one window to the same folder, reads
+    /// its date back, and deletes it. If the date survived, dated uploads go in windows from then
+    /// on, date and all. That's a few milliseconds, once. Smaller uploads never probe: held open
+    /// they cost little.
     KeepDates(Duration),
     /// One `SendObject` for the whole file, holding the device until it ends.
     HeldOpen,
@@ -100,8 +108,19 @@ impl UploadPacing {
 
 /// What a session learned about whether the device keeps an upload's sent date (#68), for
 /// [`UploadPacing::KeepDates`]. One-way: once it knows (or knows it can't tell), it stops asking.
+///
+/// Two separate questions, since phones differ on both: whether a held-open upload keeps it (a
+/// Pixel does, a Galaxy S23 Ultra doesn't), and whether a windowed one does (a Redmi Note 9 Pro
+/// does, a Pixel doesn't, #62).
 #[derive(Debug, Default)]
-pub(crate) struct UploadDates(AtomicU8);
+pub(crate) struct UploadDates {
+    held: AtomicU8,
+    windowed: AtomicU8,
+}
+
+/// The [`UploadDates::windowed`] value while one upload's probe runs, so concurrent uploads don't
+/// probe twice. Reads as [`DatesVerdict::Unknown`].
+const PROBING: u8 = 4;
 
 /// What one read-back said, and the states of [`UploadDates`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,20 +137,54 @@ pub(crate) enum DatesVerdict {
     CantTell = 3,
 }
 
-impl UploadDates {
-    pub(crate) fn get(&self) -> DatesVerdict {
-        match self.0.load(Ordering::Relaxed) {
+impl DatesVerdict {
+    fn from_u8(value: u8) -> Self {
+        match value {
             1 => DatesVerdict::Kept,
             2 => DatesVerdict::Dropped,
             3 => DatesVerdict::CantTell,
             _ => DatesVerdict::Unknown,
         }
     }
+}
+
+impl UploadDates {
+    /// Whether a held-open upload keeps its date.
+    pub(crate) fn get(&self) -> DatesVerdict {
+        DatesVerdict::from_u8(self.held.load(Ordering::Relaxed))
+    }
+
+    /// Whether a windowed upload keeps its date.
+    pub(crate) fn windowed(&self) -> DatesVerdict {
+        DatesVerdict::from_u8(self.windowed.load(Ordering::Relaxed))
+    }
 
     fn set(&self, verdict: DatesVerdict) {
         // Only the first answer counts, so two concurrent read-backs can't flip it.
-        let _ = self.0.compare_exchange(
+        let _ = self.held.compare_exchange(
             DatesVerdict::Unknown as u8,
+            verdict as u8,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+    }
+
+    /// Claim the windowed probe: `true` for exactly one caller, while nobody has probed yet.
+    fn begin_windowed_probe(&self) -> bool {
+        self.windowed
+            .compare_exchange(
+                DatesVerdict::Unknown as u8,
+                PROBING,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            )
+            .is_ok()
+    }
+
+    /// The claimed probe's answer.
+    fn set_windowed(&self, verdict: DatesVerdict) {
+        let _ = self.windowed.compare_exchange(
+            PROBING,
             verdict as u8,
             Ordering::Relaxed,
             Ordering::Relaxed,
@@ -200,6 +253,86 @@ async fn learn_dates(
         }
         Err(e) => diag_debug!("upload: reading back the upload's date failed: {:?}", e),
     }
+}
+
+/// A dated upload at least this big asks whether windows keep dates (see
+/// [`probe_windowed_dates`]): held open, it would keep the device busy for more than a few
+/// windows. A smaller one costs little held open, so it never pays for the probe.
+const WINDOWED_DATE_PROBE_MIN_SIZE: u64 = 32 * 1024 * 1024;
+
+/// The date the probe sends: far from any "now", so a read-back tells kept from dropped.
+fn probe_date() -> DateTime {
+    DateTime::new(2010, 1, 1, 0, 0, 0)
+        .expect("a valid date")
+        .with_offset(UtcOffset::UTC)
+}
+
+/// Ask the device once whether a windowed upload keeps its date (#62): upload a one-byte hidden
+/// file in one window, dated [`probe_date`], read its date back, and delete it. Even a one-byte
+/// window moves the date to now on a Pixel 9 Pro XL, where a Redmi Note 9 Pro keeps it, so one
+/// byte answers for any size. Any failure teaches nothing ([`DatesVerdict::CantTell`]): dated
+/// uploads then stay held open, as before.
+///
+/// If the caller drops this mid-way, the edit's own drop path deletes the probe file on the next
+/// operation, like any dropped windowed upload; only a host that dies between the read-back and
+/// the delete leaves the one-byte file behind.
+async fn probe_windowed_dates(
+    backend: &Arc<dyn MtpBackend>,
+    storage: StorageId,
+    parent: Option<ObjectHandle>,
+) -> DatesVerdict {
+    let _call = backend.begin_call();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let name = format!(".mtp-rs-date-probe-{}-{nanos:08x}.tmp", std::process::id());
+    let sent = probe_date();
+    let info = NewObjectInfo::file(name, 1).with_modified(sent);
+    let body = match backend.begin_windowed_upload(storage, parent, &info).await {
+        Ok(body) => body,
+        Err(e) => {
+            diag_debug!(
+                "upload: the windowed date probe didn't start: {:?}",
+                e.source
+            );
+            if let Some(handle) = e.partial {
+                let _ = backend.delete(handle, None).await;
+            }
+            return DatesVerdict::CantTell;
+        }
+    };
+    let handle = body.handle();
+    let data: UploadStream<'static> =
+        Box::pin(futures::stream::iter([Ok(Bytes::from_static(&[0]))]));
+    let (mut body, written) = body.write_window(1, data).await;
+    let verdict = match written {
+        Ok(()) => match body.finish().await {
+            Ok(()) => match backend.object_info(handle).await {
+                Ok(info) => judge_dates(&sent, info.modified.as_ref(), now_unix_seconds()),
+                Err(e) => {
+                    diag_debug!("upload: reading the date probe back failed: {:?}", e);
+                    DatesVerdict::CantTell
+                }
+            },
+            Err(e) => {
+                diag_debug!("upload: the date probe didn't finish: {:?}", e);
+                DatesVerdict::CantTell
+            }
+        },
+        Err(e) => {
+            diag_debug!("upload: the date probe's window failed: {:?}", e);
+            let _ = body.abandon().await;
+            DatesVerdict::CantTell
+        }
+    };
+    // Delete it here, and keep the body from deferring a second delete for the next operation.
+    body.keep_on_drop();
+    drop(body);
+    if let Err(e) = backend.delete(handle, None).await {
+        diag_debug!("upload: deleting the date probe failed: {:?}", e);
+    }
+    diag_debug!("upload: the windowed date probe says {:?}", verdict);
+    verdict
 }
 
 type Chunk = std::io::Result<Bytes>;
@@ -337,9 +470,24 @@ impl FileUpload {
         let can_window = backend.can_upload_in_windows();
         let dates = backend.upload_dates().map(UploadDates::get);
         let keeps_dates = matches!(pacing, UploadPacing::KeepDates(_));
-        // A dated upload stays held open unless the device has shown it drops dates anyway.
-        let keep_date_held =
-            keeps_dates && info.modified.is_some() && dates != Some(DatesVerdict::Dropped);
+        let dated = keeps_dates && info.modified.is_some();
+        // A big dated upload asks once per session whether windows keep dates too.
+        if let Some(learned) = backend.upload_dates() {
+            if dated
+                && can_window
+                && size >= WINDOWED_DATE_PROBE_MIN_SIZE
+                && dates != Some(DatesVerdict::Dropped)
+                && learned.begin_windowed_probe()
+            {
+                let verdict = probe_windowed_dates(&backend, storage, parent).await;
+                learned.set_windowed(verdict);
+            }
+        }
+        let windows_keep_dates =
+            backend.upload_dates().map(UploadDates::windowed) == Some(DatesVerdict::Kept);
+        // A dated upload stays held open unless windows keep its date too, or the device has
+        // shown it drops dates anyway.
+        let keep_date_held = dated && !windows_keep_dates && dates != Some(DatesVerdict::Dropped);
         // An empty file has no data to window: the held-open path is the same two operations.
         let windowed =
             pacing != UploadPacing::HeldOpen && !keep_date_held && size > 0 && can_window;
@@ -879,6 +1027,31 @@ mod tests {
         dates.set(DatesVerdict::Dropped);
         dates.set(DatesVerdict::Kept);
         assert_eq!(dates.get(), DatesVerdict::Dropped);
+    }
+
+    #[test]
+    fn one_caller_probes_windows_and_its_answer_sticks() {
+        let dates = UploadDates::default();
+        assert_eq!(dates.windowed(), DatesVerdict::Unknown);
+        assert!(dates.begin_windowed_probe());
+        assert!(
+            !dates.begin_windowed_probe(),
+            "a second upload doesn't probe too"
+        );
+        assert_eq!(
+            dates.windowed(),
+            DatesVerdict::Unknown,
+            "still unknown while probing"
+        );
+        dates.set_windowed(DatesVerdict::Kept);
+        dates.set_windowed(DatesVerdict::Dropped);
+        assert_eq!(dates.windowed(), DatesVerdict::Kept);
+        assert!(!dates.begin_windowed_probe());
+        assert_eq!(
+            dates.get(),
+            DatesVerdict::Unknown,
+            "the held-open verdict is separate"
+        );
     }
 
     #[test]

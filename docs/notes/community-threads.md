@@ -81,19 +81,22 @@ Ours (`claude-created`), no external reporter, but it changes what consumers see
   a step-by-step `FileUpload` for apps with their own device lock. Spike and hardware numbers:
   `docs/specs/paced-uploads.md` (Pixel 9 Pro XL and Galaxy S23 Ultra, Samsung's closed server answered like AOSP).
 - **Default**: windows wherever they don't cost a date (#68's `KeepDates`): a windowed upload is dated at its last
-  write on Android. A Galaxy S23 Ultra loses the date on every upload, held open included, so a Samsung user
-  reporting wrong dates is #68 too, not a regression.
+  write on most phones. A Galaxy S23 Ultra loses the date on every upload, held open included, so a Samsung user
+  reporting wrong dates is #68 too, not a regression. A Redmi Note 9 Pro keeps it in windows too, so a one-byte
+  probe before the first big dated upload learns that per session (on `main`, not released yet).
 - Shipped in v0.39.0 (2026-12-02), windows on by default for undated uploads.
 - **What a consumer notices on a windowed upload**: a stopped upload leaves a clean prefix and
   `UploadError::partial: Some`, where a held-open one to Android leaves nothing; a dropped one is deleted by the
   next call.
 - **Windows (WPD) keeps `Commit`**, so an upload there still holds the phone for the whole file: the passthrough
   can't carry writes (the driver caches object properties, `docs/specs/wpd-partial-reads.md`).
-- **Offer to test, unanswered** (@IoSonoPiero, 2026-11-26, written on 0.38.1): a Redmi Note 9 Pro (Android 12,
-  MIUI 14.0.5, SD card) and a POCO X6 Pro (HyperOS), on Linux and Windows. EyeCanSee copies files of 32 MB+ between
-  internal storage and the card through the host (paced download, then upload), so its upload half is where #62
-  helps. If it sends the file's date, `KeepDates` holds that upload open until the session learns the phone drops
-  dates; an explicit `MaxWindowTime` keeps it windowed. Not tried yet on any Xiaomi, nor to an SD card's storage.
+- **Xiaomi results** (@IoSonoPiero, 2026-12-08, EyeCanSee, Redmi Note 9 Pro, Android 12, MIUI 14.0.5, Linux,
+  0.42.0): every test passed, no wedge, including a windowed upload to a FAT32 SD card from EyeCanSee's own code
+  (`start_upload` + `MaxWindowTime`, its app lock held only while `holds_session()`), 512 MiB and 4,000 MiB,
+  median call wait ~1.6–1.7 s. Their finding that windows keep dates on this phone led to the probe above; they
+  asked for it. Numbers in `docs/specs/paced-uploads.md` § Redmi Note 9 Pro. Their POCO X6 Pro wasn't run. Owed:
+  the same dates test on the Redmi with the probe (expect the 48 MiB step windowed, date kept), then a reply and
+  closing #62.
 
 ### #43: POCO X6 Pro 5G results, a Linux cancel wedge, and a WPD wait (opened 2026-10-22)
 

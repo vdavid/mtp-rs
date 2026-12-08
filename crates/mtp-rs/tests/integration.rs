@@ -2325,12 +2325,16 @@ mod destructive {
 
     /// The default pacing (`UploadPacing::KeepDates`, #68) on real hardware: a dated upload is
     /// held open and read back, a second dated upload is held open if the device kept the first
-    /// one's date and windowed if it dropped it, and an undated upload is windowed. Each file is
-    /// 16 MiB, written step by step (`start_upload`) so the test can ask `is_windowed`, then read
-    /// back byte for byte and deleted.
+    /// one's date and windowed if it dropped it, and an undated upload is windowed. Then a 48 MiB
+    /// dated upload: on a device that keeps held-open dates it first probes whether windows keep
+    /// them too (#62), and goes in windows only if they do, so its date must survive either way.
+    /// The other files are 16 MiB. Each is written step by step (`start_upload`) so the test can
+    /// ask `is_windowed`, then read back byte for byte and deleted, and no probe file may be left
+    /// in the folder.
     ///
-    /// Expected on a Pixel 9 Pro XL: held, held, windowed, both dates 2019. On a Galaxy S23 Ultra:
-    /// held, windowed, windowed, dates "now".
+    /// Expected on a Pixel 9 Pro XL: held, held, windowed, held, all dates 2019. On a Galaxy S23
+    /// Ultra: held, windowed, windowed, windowed, dates "now". On a Redmi Note 9 Pro (windows keep
+    /// dates): held, held, windowed, windowed, all dates 2019.
     ///
     /// ```sh
     /// cargo test -p mtp-rs --test integration default_upload_pacing -- --ignored --nocapture
@@ -2344,7 +2348,6 @@ mod destructive {
         };
         let can_window = device.capabilities().supports_windowed_upload;
         tlog!("supports_windowed_upload: {can_window}");
-        let size = 16 * 1024 * 1024u64;
         let sent = mtp_rs::DateTime::new(2019, 6, 14, 10, 23, 0)
             .unwrap()
             .with_offset(mtp_rs::UtcOffset::UTC);
@@ -2352,7 +2355,13 @@ mod destructive {
         let mut made = Vec::new();
         let mut kept = Vec::new();
 
-        for (step, dated) in [("dated-1", true), ("dated-2", true), ("undated", false)] {
+        const MIB: u64 = 1024 * 1024;
+        for (step, dated, size) in [
+            ("dated-1", true, 16 * MIB),
+            ("dated-2", true, 16 * MIB),
+            ("undated", false, 16 * MIB),
+            ("dated-big", true, 48 * MIB),
+        ] {
             let name = format!("{prefix}{step}.bin");
             let mut info = NewObjectInfo::file(&name, size);
             if dated {
@@ -2396,10 +2405,36 @@ mod destructive {
                     can_window && !kept[0],
                     "held open where the first kept its date, windowed where it didn't"
                 ),
-                _ => assert_eq!(windowed, can_window, "an undated upload goes in windows"),
+                "undated" => {
+                    assert_eq!(windowed, can_window, "an undated upload goes in windows");
+                }
+                _ => {
+                    if kept[0] {
+                        assert_eq!(
+                            modified.map(|d| d.year),
+                            Some(2019),
+                            "a big dated upload keeps its date, windowed or not"
+                        );
+                    } else {
+                        assert_eq!(windowed, can_window, "dates are lost anyway, so windows");
+                    }
+                    tlog!("Windowed uploads keep dates: {}", windowed && kept[0]);
+                }
             }
         }
         tlog!("The device keeps upload dates: {}", kept[0]);
+        let leftovers: Vec<_> = storage
+            .list_objects(Some(folder))
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.filename.starts_with(".mtp-rs-date-probe"))
+            .map(|o| o.filename)
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "date probe left behind: {leftovers:?}"
+        );
         for handle in made {
             let _ = storage.delete(handle).await;
         }

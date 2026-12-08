@@ -570,12 +570,13 @@ impl Storage {
     ///
     /// # Dates
     ///
-    /// Android stamps the modification date sent in `info` when the object is created, and every
-    /// write after that moves it on, so a windowed upload ends with the time of its last window.
-    /// Android can't set it afterwards (`SetObjectPropValue` refuses `DateModified`). A held-open
-    /// upload keeps it on a Pixel; a Galaxy S23 Ultra drops it either way. That's why the default
-    /// holds a dated upload open until the device has shown it drops dates (see
-    /// [`UploadPacing::KeepDates`]).
+    /// Android stamps the modification date sent in `info` when the object is created, and on
+    /// most phones every write after that moves it on, so a windowed upload ends with the time of
+    /// its last window. Android can't set it afterwards (`SetObjectPropValue` refuses
+    /// `DateModified`). A held-open upload keeps it on a Pixel; a Galaxy S23 Ultra drops it either
+    /// way; a Redmi Note 9 Pro keeps it either way. That's why the default holds a dated upload
+    /// open until the device has shown it drops dates, or (for a big one) that windows keep them
+    /// (see [`UploadPacing::KeepDates`]).
     pub async fn upload<'a, S>(
         &'a self,
         parent: Option<ObjectHandle>,

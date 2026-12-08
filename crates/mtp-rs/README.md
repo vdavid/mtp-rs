@@ -255,13 +255,14 @@ println!("Uploaded with handle {:?}", handle);
 
 On Android phones (`device.capabilities().supports_windowed_upload` is `true`) an upload can go out in windows of about two seconds each, freeing the device between them the way `download` reads (see below): a folder listing during a big upload then waits for one window, not for the whole file. Each window costs 1–3 ms, well under 1% of the speed. Devices without Android's edit operations, and Windows, always upload in one piece, and the device is busy until it ends.
 
-Windows have one catch: they lose the modification date in `NewObjectInfo` on Android. Android stamps it when the file is created, and every write after that moves it to the time of the write, so the file ends up dated when its last window arrived, and Android can't set the date afterwards. A held-open upload keeps it on a Pixel. A Galaxy S23 Ultra drops it either way.
+Windows have one catch: on most Android phones they lose the modification date in `NewObjectInfo`. Android stamps it when the file is created, and every write after that moves it to the time of the write, so the file ends up dated when its last window arrived, and Android can't set the date afterwards. A held-open upload keeps it on a Pixel. A Galaxy S23 Ultra drops it either way, and a Redmi Note 9 Pro keeps it either way.
 
 So by default (`UploadPacing::KeepDates`), `upload` keeps the date wherever it can and uses windows everywhere else:
 
 - An upload with a date goes out in one piece, so the date survives.
 - An upload without a date goes in windows.
 - After the first dated upload, the library reads the date back once. If the phone dropped it anyway (a Galaxy S23 Ultra does), dated uploads go in windows too for the rest of the session, since holding them open keeps nothing.
+- Before the first dated upload of 32 MiB or more, the library asks once whether windows keep dates on this phone: it uploads a one-byte hidden file in one window, reads its date back, and deletes it. If the date survived (a Redmi Note 9 Pro keeps it), dated uploads go in windows too, date and all.
 
 To choose for yourself, pass a pacing per upload or for a whole device:
 
@@ -492,7 +493,7 @@ We use `nusb` for USB access, which is also runtime-agnostic.
 | Non-empty folder delete   | Fails; delete contents first                       |
 | One connection per device | Can't open the same device twice                   |
 | Upload cancellation       | A partial object may remain on the device. `upload()` surfaces its handle via `UploadError::partial` so you can delete it; the library doesn't. A dropped windowed upload is the exception: nobody has its handle, so the next call deletes it. |
-| Upload dates on Android   | A windowed upload ends up dated at its last write; held open keeps the date on a Pixel. A Galaxy S23 Ultra loses it either way. The default holds dated uploads open until the phone shows it drops dates ([#68](https://github.com/vdavid/mtp-rs/issues/68)). |
+| Upload dates on Android   | On most phones a windowed upload ends up dated at its last write; held open keeps the date on a Pixel. A Galaxy S23 Ultra loses it either way, a Redmi Note 9 Pro keeps it either way. The default holds dated uploads open until the phone shows it drops dates, or that windows keep them ([#68](https://github.com/vdavid/mtp-rs/issues/68), [#62](https://github.com/vdavid/mtp-rs/issues/62)). |
 | Recursive listing speed   | Manual traversal is slower (~1 request per folder) |
 
 ## Android weirdnesses
