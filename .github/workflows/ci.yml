@@ -131,7 +131,7 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           # Same version as `just install-tools`. Keep at least three days old when bumping.
-          tool: cargo-semver-checks@0.51.0
+          tool: cargo-semver-checks@0.52.0
 
       - name: Check for accidental API breaks
         run: cargo semver-checks --package mtp-rs --default-features
