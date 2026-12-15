@@ -44,11 +44,26 @@ Verified on 2026-10-27 against Renovate `main` (`lib/modules/manager/cargo/artif
   "1.93.1") through, a range like `"<=1.88.0"` filtered out every release (compatible ones too), and
   `semver-coerced` constraint versioning let 4.0.1 through again. Renovate doesn't read `rust-version` from
   `Cargo.toml` either (renovatebot/renovate#26314, open).
-- **`lockFileMaintenance` would respect the MSRV** (it runs a plain `cargo update`), but Renovate can't apply
-  `minimumReleaseAge` to it, so it would drop our three-day window. Not enabled.
+- **`lockFileMaintenance` doesn't either**: it runs a plain `cargo update`, and our workspace is on `resolver = "2"`,
+  so the resolve isn't MSRV-aware.
 
-Hence the split above: Renovate keeps `Cargo.lock` current with `--precise` (and the three-day window), and the MSRV
-job checks the consumer's view independently.
+Hence the split above: Renovate keeps `Cargo.lock` current (and inside the three-day window), and the MSRV job checks
+the consumer's view independently.
+
+## The three-day window in cargo itself
+
+`.cargo/config.toml` sets `registry.global-min-publish-age = "3 days"`, which cargo reads from any directory in the
+repo (`crates/mtp-rs/fuzz/`, `benchmarks/`, and CI included). Resolution refuses a younger version ("is too new
+(published 26 hours ago, minimum age 3 days)") or leaves it `Unchanged` in a plain `cargo update`; versions already in
+a lock stay accepted, so builds never break (verified on cargo 1.100.1 with a `--precise` dry run, 2026-12-16).
+
+- **Older cargo ignores the key** silently, so the MSRV jobs (Rust 1.90) resolve without the gate (verified with
+  `cargo +1.90.0 update --dry-run`, 2026-12-16).
+- **Override once**, for an advisory fix, with nothing to undo:
+  `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p <crate> --precise <version>`.
+- ❗ A full re-resolve (bare `cargo update`, Renovate's lock maintenance) fails outright while any manifest requires a
+  version younger than three days, or when upstream yanks every older release. It clears by itself once the release
+  turns three days old; Renovate retries the next Monday.
 
 ## How Renovate is set up
 
@@ -59,6 +74,11 @@ job checks the consumer's view independently.
   floor is a promise to consumers and moves only on purpose (a fix we need, like `nusb`'s, or a major bump).
 - **Non-major updates**: one grouped PR ("all non-major updates"), created weekly before 6am Monday (Europe/Budapest)
   and automerged once CI is green.
+- **Lock file maintenance**: one weekly PR (before 6am Monday) that re-resolves `Cargo.lock` (the workspace,
+  `mtp-bench` included) and `crates/mtp-rs/fuzz/Cargo.lock`, so transitive deps that no manifest names move too.
+  `minimumReleaseAgePackageManagerSync` passes the three-day window to cargo as `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE`;
+  without it the branch has no release timestamp and waits forever. Automerged once CI is green; a red one waits for
+  the weekly pass. Skim its diff for a crate that jumped a lot: it's age-gated, not reviewed.
 - **Major updates**: one grouped PR ("all major updates"), created monthly on the 1st, never automerged. Closing it
   doesn't stick: Renovate recreates it. To drop one package from it, add a rule (`allowedVersions` to hold a version,
   or `enabled: false`) and Renovate rebuilds the branch without it on its next run.

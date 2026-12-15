@@ -10,7 +10,8 @@ held"). The function docs in `src/fuzzing.rs` say what each one checks and why i
 - `corpus/<target>/seed_*.bin`: committed seeds, built in `src/fuzzing.rs` (`mod seeds`) and written by
   `just fuzz-seeds`. Everything else a run adds is gitignored. The `every_seed_reaches_its_target` unit test (run by
   `just test-all`) proves each seed gets past its parser, so every property runs on the seeds.
-- `Cargo.lock`: its own workspace, so the main grouped Renovate PR doesn't refresh it
+- `Cargo.lock`: its own workspace. Renovate's weekly lock file maintenance PR refreshes it with the root one; a release
+  refreshes it by hand (`docs/releasing.md`)
 
 ## Adding a target
 

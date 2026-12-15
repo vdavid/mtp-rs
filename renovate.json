@@ -6,7 +6,17 @@
   "automerge": true,
   "platformAutomerge": true,
   "minimumReleaseAge": "3 days",
+  "minimumReleaseAgePackageManagerSync": true,
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 6am on monday"]
+  },
   "packageRules": [
+    {
+      "description": "Weekly lock file maintenance refreshes what no manifest names: transitive deps that a range like `tokio = \"1.35\"` already admits, so no update PR ever comes. One PR covers `Cargo.lock` (the workspace, `mtp-bench` included) and `crates/mtp-rs/fuzz/Cargo.lock` (its own workspace). The 3-day age gate holds because `minimumReleaseAgePackageManagerSync` hands it to cargo as `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE` (cargo 1.100+), the same window `.cargo/config.toml` sets locally; without the flag the branch has no release timestamp and waits forever. A plain re-resolve may pick versions that need a newer Rust than the MSRV: fine, the msrv job resolves afresh. Automerges on green; a transitive bump that breaks the build goes red and waits for the weekly pass (docs/dependency-updates.md).",
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "automerge": true
+    },
     {
       "description": "Group all non-major updates into one weekly PR",
       "groupName": "all non-major updates",
