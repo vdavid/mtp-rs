@@ -322,7 +322,7 @@ install-tools:
     cargo install cargo-deny
     @echo ""
     @echo "Installing cargo-semver-checks..."
-    cargo install cargo-semver-checks --version 0.51.0 --locked
+    cargo install cargo-semver-checks --version 0.52.0 --locked
     @echo ""
     @echo "Installing cargo-udeps (requires nightly)..."
     rustup install nightly
