@@ -77,8 +77,8 @@ a lock stay accepted, so builds never break (verified on cargo 1.100.1 with a `-
 - **Lock file maintenance**: one weekly PR (before 6am Monday) that re-resolves `Cargo.lock` (the workspace,
   `mtp-bench` included) and `crates/mtp-rs/fuzz/Cargo.lock`, so transitive deps that no manifest names move too.
   `minimumReleaseAgePackageManagerSync` passes the three-day window to cargo as `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE`;
-  without it the branch has no release timestamp and waits forever. Automerged once CI is green; a red one waits for
-  the weekly pass. Skim its diff for a crate that jumped a lot: it's age-gated, not reviewed.
+  without it the branch has no release timestamp and waits forever. Automerged once CI is green (CI builds the fuzz
+  targets `--locked` too, via `fuzz-build.yml`); a red one waits for the weekly pass. Skim its diff for a crate that jumped a lot: it's age-gated, not reviewed.
 - **Major updates**: one grouped PR ("all major updates"), created monthly on the 1st, never automerged. Closing it
   doesn't stick: Renovate recreates it. To drop one package from it, add a rule (`allowedVersions` to hold a version,
   or `enabled: false`) and Renovate rebuilds the branch without it on its next run.

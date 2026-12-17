@@ -175,3 +175,9 @@ jobs:
         run: cargo check -p mtp-rs -p mtp-rs-cli --all-features
         env:
           RUSTFLAGS: "-D warnings"
+
+  # Builds every fuzz target with `--locked`, so a fuzz lockfile that doesn't build (Renovate's lock file maintenance
+  # automerges on green) fails here instead of on the next Monday fuzz run. Defined once in fuzz-build.yml, which
+  # fuzz.yml also calls.
+  fuzz-build:
+    uses: ./.github/workflows/fuzz-build.yml

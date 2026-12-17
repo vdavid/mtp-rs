@@ -1,0 +1,43 @@
+# Fuzz build: every fuzz target, built with `--locked` against `crates/mtp-rs/fuzz/Cargo.lock`.
+#
+# One definition, two callers: `ci.yml` calls it on every push and PR, so a fuzz lockfile that doesn't build
+# (Renovate's weekly lock file maintenance automerges on green) fails the PR instead of the next Monday fuzz run;
+# `fuzz.yml` calls it on its weekly schedule too.
+#
+# OSS Verify builds these targets with Rust nightly-2025-07-16 (rustc 1.90). That nightly predates the 1.90 release our
+# `rust-version` names, so the build passes `--ignore-rust-version`. This job makes sure the code itself still compiles
+# there, so a newer-Rust feature in a parse path shows up here and not as a broken proof build.
+
+name: Fuzz build
+
+on:
+  workflow_call:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  oss-verify-toolchain:
+    name: Build fuzz targets on the OSS Verify toolchain
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Rust nightly-2025-07-16
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2025-07-16
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/mtp-rs/fuzz
+
+      - name: Build every fuzz target
+        run: |
+          cargo +nightly-2025-07-16 build --locked --ignore-rust-version \
+            --manifest-path crates/mtp-rs/fuzz/Cargo.toml --bins

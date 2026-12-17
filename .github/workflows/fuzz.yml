@@ -41,27 +41,10 @@ jobs:
           [ "$targets" != "[]" ] || { echo "No fuzz targets found"; exit 1; }
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
 
-  # OSS Verify builds these targets with Rust nightly-2025-07-16 (rustc 1.90).
-  # That nightly predates the 1.90 release our `rust-version` names, so the build
-  # passes `--ignore-rust-version`. This job makes sure the code itself still
-  # compiles there, so a newer-Rust feature in a parse path shows up here and
-  # not as a broken proof build.
+  # Every target on Rust nightly-2025-07-16 (OSS Verify's toolchain), with `--locked`. Defined once in
+  # fuzz-build.yml, which ci.yml also calls on every push and PR.
   oss-verify-toolchain:
-    name: Build on the OSS Verify toolchain
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Install Rust nightly-2025-07-16
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: nightly-2025-07-16
-
-      - name: Build every fuzz target
-        run: |
-          cargo +nightly-2025-07-16 build --locked --ignore-rust-version \
-            --manifest-path crates/mtp-rs/fuzz/Cargo.toml --bins
+    uses: ./.github/workflows/fuzz-build.yml
 
   fuzz:
     name: Fuzz ${{ matrix.target }}
