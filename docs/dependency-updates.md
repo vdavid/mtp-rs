@@ -74,6 +74,9 @@ a lock stay accepted, so builds never break (verified on cargo 1.100.1 with a `-
   floor is a promise to consumers and moves only on purpose (a fix we need, like `nusb`'s, or a major bump).
 - **Non-major updates**: one grouped PR ("all non-major updates"), created weekly before 6am Monday (Europe/Budapest)
   and automerged once CI is green.
+- **"CI is green"** means the `CI OK` job in `ci.yml`: it asks the API about every other job in the run and passes only
+  if each concluded success or skipped, so a matrix leg cancelled because no hosted runner came (a 15-minute macOS queue,
+  seen 2026-12-17) turns it red instead of slipping through. Fix that with `gh run rerun <id> --failed`.
 - **Lock file maintenance**: one weekly PR (before 6am Monday) that re-resolves `Cargo.lock` (the workspace,
   `mtp-bench` included) and `crates/mtp-rs/fuzz/Cargo.lock`, so transitive deps that no manifest names move too.
   `minimumReleaseAgePackageManagerSync` passes the three-day window to cargo as `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE`;
