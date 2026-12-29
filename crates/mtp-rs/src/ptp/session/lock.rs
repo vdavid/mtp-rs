@@ -284,7 +284,7 @@ mod tests {
         assert!(lock.is_quiet());
         // A call dropped mid-request, the way a cancelled listing future is.
         {
-            let mut call = Box::pin(async {
+            let mut call = std::pin::pin!(async {
                 let _call = lock.begin_call();
                 let _g = lock.lock().await;
                 futures::future::pending::<()>().await;
@@ -300,7 +300,7 @@ mod tests {
         let lock = OperationLock::default();
         let guard = lock.lock().await;
         {
-            let mut waiting = Box::pin(lock.lock());
+            let mut waiting = std::pin::pin!(lock.lock());
             assert!(futures::poll!(waiting.as_mut()).is_pending());
             assert_eq!(lock.waiting.load(Ordering::SeqCst), 1);
         }
