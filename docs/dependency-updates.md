@@ -80,8 +80,15 @@ a lock stay accepted, so builds never break (verified on cargo 1.100.1 with a `-
 - **Lock file maintenance**: one weekly PR (before 6am Monday) that re-resolves `Cargo.lock` (the workspace,
   `mtp-bench` included) and `crates/mtp-rs/fuzz/Cargo.lock`, so transitive deps that no manifest names move too.
   `minimumReleaseAgePackageManagerSync` passes the three-day window to cargo as `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE`;
-  without it the branch has no release timestamp and waits forever. Automerged once CI is green (CI builds the fuzz
-  targets `--locked` too, via `fuzz-build.yml`); a red one waits for the weekly pass. Skim its diff for a crate that jumped a lot: it's age-gated, not reviewed.
+  without it the branch has no release timestamp and waits forever. CI builds the fuzz targets `--locked` too, via
+  `fuzz-build.yml`.
+  - ❌ **Never automerged; the weekly pass merges it by hand.** The re-resolve moves every crate its manifest
+    range allows, `nusb` included, and `nusb`'s own no-automerge rule matches only its own PR. With automerge on, a
+    new `nusb` would land on green CI without its real-device test (nearly happened with 0.2.10 in #102, 2026-12-29).
+    `windows` and `windows-core` are pinned with `=`, so they can't move here.
+  - **Before merging**, run `gh pr diff <n>` and look for a changed `nusb` version. If it moved, it needs its real-device
+    test first (see "Per-dependency notes"). If it didn't, green CI is enough. Skim for a crate that
+    jumped a lot, too: the PR is age-gated, not reviewed.
 - **Major updates**: one grouped PR ("all major updates"), created monthly on the 1st, never automerged. Closing it
   doesn't stick: Renovate recreates it. To drop one package from it, add a rule (`allowedVersions` to hold a version,
   or `enabled: false`) and Renovate rebuilds the branch without it on its next run.
