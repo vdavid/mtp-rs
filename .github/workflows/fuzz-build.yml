@@ -1,7 +1,7 @@
 # Fuzz build: every fuzz target, built with `--locked` against `crates/mtp-rs/fuzz/Cargo.lock`.
 #
 # One definition, two callers: `ci.yml` calls it on every push and PR, so a fuzz lockfile that doesn't build
-# (Renovate's weekly lock file maintenance automerges on green) fails the PR instead of the next Monday fuzz run;
+# (say, from Renovate's weekly lock file maintenance PR) fails the PR instead of the next Monday fuzz run;
 # `fuzz.yml` calls it on its weekly schedule too.
 #
 # OSS Verify builds these targets with Rust nightly-2025-07-16 (rustc 1.90). That nightly predates the 1.90 release our
