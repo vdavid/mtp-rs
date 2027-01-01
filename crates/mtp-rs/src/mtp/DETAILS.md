@@ -75,8 +75,9 @@ Contract:
   `begin_windowed_upload`. **The streaming `ObjectListing` takes none**: it makes one request per
   `next()` with the consumer's work in between, and a slow consumer would hold every window of a
   transfer to the 500 ms cap. So a streamed listing keeps the settle-only behavior. A transfer never
-  holds a guard (it would wait on itself). Deterministic test:
-  `a_call_paused_between_its_requests_still_finishes_first`.
+  holds a guard (it would wait on itself). Tests that don't
+  depend on the host's load: `a_call_paused_between_its_requests_still_finishes_first` for the guard,
+  `the_transfer_waits_out_the_settle_time_after_the_last_request` for the 3 ms.
 - `holds_session()` is for consumers with their own device lock (Cmdr): hold it while `true`, let
   other work in while `false`. Never block the download on a lock while waiting on the device.
 - Edge cases: empty file or `offset == size` ⇒ `None`, no read issued; `offset > size` ⇒

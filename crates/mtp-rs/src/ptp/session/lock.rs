@@ -193,7 +193,10 @@ mod tests {
     }
 
     /// A listing on Android is several requests in a row (one `GetObjectPropList` per property),
-    /// each taking the lock on its own. All of them get in before the transfer's next window.
+    /// each taking the lock on its own. All of them get in before the transfer's next window,
+    /// however long the host takes between two: the gap here is longer than [`HANDOFF_SETTLE`], so
+    /// only the call's guard keeps the transfer back. The settle time is tested apart, in
+    /// `the_transfer_waits_out_the_settle_time_after_the_last_request`.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_call_of_several_requests_finishes_before_the_transfer_goes_on() {
         let lock = Arc::new(OperationLock::default());
@@ -201,35 +204,76 @@ mod tests {
         let caller = {
             let lock = Arc::clone(&lock);
             tokio::spawn(async move {
+                let call = lock.begin_call();
                 for _ in 0..5 {
                     {
                         let _g = lock.lock().await;
                         // The device answering this request.
                         futures_timer::Delay::new(Duration::from_millis(5)).await;
                     }
-                    // The host reading the answer before the next request: on a multi-thread
-                    // runtime a transfer woken by the release takes the lock in this gap.
-                    tokio::task::yield_now().await;
+                    // The host reading the answer before the next request.
+                    futures_timer::Delay::new(HANDOFF_SETTLE * 3).await;
                 }
-                Instant::now()
+                // Read the clock before the guard goes: this thread can lose the CPU right after.
+                let done = Instant::now();
+                drop(call);
+                done
             })
         };
         while lock.waiting.load(Ordering::SeqCst) == 0 {
             tokio::task::yield_now().await;
         }
         drop(guard);
-        // Give the caller its first request before the handoff, as on a Pixel: the release wakes
-        // it while the transfer finishes up the window.
-        futures_timer::Delay::new(Duration::from_millis(1)).await;
+        let started = Instant::now();
         lock.let_waiting_calls_in().await;
-        let retaken = {
-            let _again = lock.lock().await;
-            Instant::now()
-        };
-        let caller_done = caller.await.unwrap();
+        let handoff_done = Instant::now();
+        let call_done = caller.await.unwrap();
         assert!(
-            caller_done <= retaken,
+            handoff_done >= call_done || handoff_done - started >= HANDOFF_CAP,
             "the transfer went on before the call's last request"
+        );
+    }
+
+    /// A caller without a guard (a streamed listing) gets [`HANDOFF_SETTLE`] to send its next
+    /// request, counted from its latest one. A lower bound on the wait, so a starved host can't
+    /// break it: losing the CPU only makes the wait longer.
+    #[tokio::test]
+    async fn the_transfer_waits_out_the_settle_time_after_the_last_request() {
+        let lock = OperationLock::default();
+        let guard = lock.lock().await;
+        let started = Instant::now();
+        let mut handoff = std::pin::pin!(lock.let_waiting_calls_in());
+        assert!(futures::poll!(handoff.as_mut()).is_pending());
+
+        // The first request ends, and the handoff sees a quiet device. Its poll delay started
+        // before this longer one, so it's over by the time this one is.
+        let first_ended = Instant::now();
+        drop(guard);
+        futures_timer::Delay::new(HANDOFF_POLL * 2).await;
+        if futures::poll!(handoff.as_mut()).is_ready() {
+            // This thread lost the CPU inside that one look, for the whole settle time.
+            assert!(first_ended.elapsed() >= HANDOFF_SETTLE);
+            return;
+        }
+
+        // The next request comes in and outlasts the settle time, so a handoff that kept counting
+        // from the first one would go on as soon as this one ends.
+        let guard = lock.lock().await;
+        futures_timer::Delay::new(HANDOFF_SETTLE * 2).await;
+        let went_on = futures::poll!(handoff.as_mut()).is_ready();
+        assert!(
+            !went_on || started.elapsed() >= HANDOFF_CAP,
+            "the transfer went on during a request"
+        );
+        if went_on {
+            return;
+        }
+        let second_ended = Instant::now();
+        drop(guard);
+        handoff.await;
+        assert!(
+            second_ended.elapsed() >= HANDOFF_SETTLE || started.elapsed() >= HANDOFF_CAP,
+            "the transfer went on before the device had been quiet for the settle time"
         );
     }
 
@@ -251,8 +295,10 @@ mod tests {
                 // test says.
                 go_on_rx.await.unwrap();
                 drop(lock.lock().await);
+                // Before the guard goes: this thread can lose the CPU right after.
+                let done = Instant::now();
                 drop(call);
-                Instant::now()
+                done
             })
         };
         first_done_rx.await.unwrap();
